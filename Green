@@ -25,7 +25,7 @@ if not Library then
 end
 
 pcall(function()
-    if Library.SetDPIScale then Library:SetDPIScale(95) end
+    if Library.SetDPIScale then Library:SetDPIScale(90) end
     if Library.SetWatermarkVisibility then Library:SetWatermarkVisibility(false) end
 end)
 
@@ -72,10 +72,12 @@ task.spawn(function()
                 if (obj:IsA("Frame") or obj:IsA("CanvasGroup")) and obj.AbsoluteSize.X > 350 and obj.AbsoluteSize.Y > 200 then
                     local cam = Workspace.CurrentCamera
                     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-                    local targetW = math.clamp(math.floor(vp.X * 0.62), 420, 660)
-                    local targetH = math.clamp(math.floor(vp.Y * 0.66), 240, 420)
+                    local targetW = math.clamp(math.floor(vp.X * 0.56), 380, 580)
+                    local targetH = math.clamp(math.floor(vp.Y * 0.58), 220, 360)
+                    local posX = math.clamp(math.floor(vp.X * 0.16), 80, math.max(80, vp.X - targetW - 20))
+                    local posY = math.clamp(math.floor(vp.Y * 0.22), 70, math.max(70, vp.Y - targetH - 20))
                     obj.Size = UDim2.fromOffset(targetW, targetH)
-                    obj.Position = UDim2.fromOffset(math.floor(vp.X * 0.14), math.floor(vp.Y * 0.17))
+                    obj.Position = UDim2.fromOffset(posX, posY)
                     break
                 end
             end
@@ -293,17 +295,39 @@ WorldGroup:AddSlider("WorldBrightness", {
 })
 
 local TargetControlGroup = Tabs.Target:AddLeftGroupbox("Target Control", "crosshair")
-local TargetListGroup = Tabs.Target:AddRightGroupbox("Player List (All ID)", "users")
+local TargetListGroup = Tabs.Target:AddRightGroupbox("Player List", "users")
 
 local TargetPlayerButtons = {}
 
+local function getPlayerDisplayOnly(plr)
+    return plr.DisplayName
+end
+
 local function refreshTargetButtonLabel(plr)
-    local btn = TargetPlayerButtons[plr.UserId]
-    if btn and btn.SetText then
-        local activeMark = SelectedTargets[plr.UserId] and "[ON] " or "[OFF] "
-        pcall(function()
-            btn:SetText(activeMark .. plr.DisplayName .. " (" .. plr.Name .. ") [" .. tostring(plr.UserId) .. "]")
-        end)
+    local entry = TargetPlayerButtons[plr.UserId]
+    if not entry then return end
+    local activeMark = SelectedTargets[plr.UserId] and "[ON] " or "[OFF] "
+    local text = activeMark .. getPlayerDisplayOnly(plr)
+    if entry.btn and entry.btn.SetText then
+        pcall(function() entry.btn:SetText(text) end)
+    end
+    if entry.instance and entry.instance:IsA("TextButton") then
+        pcall(function() entry.instance.Text = text end)
+    end
+end
+
+local function removeTargetButton(userId)
+    local entry = TargetPlayerButtons[userId]
+    if entry then
+        if entry.instance then
+            pcall(function()
+                if entry.instance.Parent then
+                    entry.instance.Visible = false
+                    entry.instance:Destroy()
+                end
+            end)
+        end
+        TargetPlayerButtons[userId] = nil
     end
 end
 
@@ -333,8 +357,9 @@ TargetControlGroup:AddButton({
 
 local function addPlayerToTargetList(plr)
     if plr == LP or TargetPlayerButtons[plr.UserId] then return end
-    local label = "[OFF] " .. plr.DisplayName .. " (" .. plr.Name .. ") [" .. tostring(plr.UserId) .. "]"
-    local btn = TargetListGroup:AddButton({
+    local label = "[OFF] " .. getPlayerDisplayOnly(plr)
+    local createdBtn
+    createdBtn = TargetListGroup:AddButton({
         Text = label,
         Func = function()
             if SelectedTargets[plr.UserId] then
@@ -345,7 +370,23 @@ local function addPlayerToTargetList(plr)
             refreshTargetButtonLabel(plr)
         end
     })
-    TargetPlayerButtons[plr.UserId] = btn
+
+    local btnInstance = nil
+    if typeof(createdBtn) == "Instance" then
+        btnInstance = createdBtn
+    elseif type(createdBtn) == "table" then
+        for _, val in pairs(createdBtn) do
+            if typeof(val) == "Instance" and val:IsA("GuiObject") then
+                btnInstance = val
+                break
+            end
+        end
+    end
+
+    TargetPlayerButtons[plr.UserId] = {
+        btn = createdBtn,
+        instance = btnInstance
+    }
 end
 
 for _, plr in ipairs(Players:GetPlayers()) do
@@ -378,7 +419,7 @@ end
 
 local function removeESP(plr)
     SelectedTargets[plr.UserId] = nil
-    TargetPlayerButtons[plr.UserId] = nil
+    removeTargetButton(plr.UserId)
     if Drawings[plr] then
         for _, obj in pairs(Drawings[plr]) do
             if typeof(obj) == "table" then
