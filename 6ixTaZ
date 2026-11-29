@@ -402,7 +402,7 @@ RunService.RenderStepped:Connect(function()
                             c[7].From = br; c[7].To = br - Vector2.new(lineLen, 0)
                             c[8].From = br; c[8].To = br - Vector2.new(0, lineLen)
                         end
-
+                        
                         d.DisplayName.Visible = showName
                         if showName then
                             d.DisplayName.Position = Vector2.new(x, tl.Y - 18)
@@ -461,13 +461,9 @@ local Window = Rayfield:CreateWindow({
     KeySystem = false,
 })
 
--- Tab 1: Silent Aim
 local SilentAimTab = Window:CreateTab("Silent Aim", 4483345998)
--- Tab 2: ESP
 local ESPTab = Window:CreateTab("ESP", 4483345998)
--- Tab 3: Target
 local TargetTab = Window:CreateTab("Target", 4483345998)
--- Tab 4: Misc
 local MiscTab = Window:CreateTab("Misc", 4483345998)
 
 SilentAimTab:CreateSection("Silent Aim")
