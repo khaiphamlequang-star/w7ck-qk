@@ -76,11 +76,13 @@ local function getTargetPart(char, partName)
     if not char then return nil end
     if partName == "Torso" then
         return char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("HumanoidRootPart")
+    elseif partName == "UpperTorso" then
+        return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
     end
     return char:FindFirstChild(partName) or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
 end
 
--- // SILENT AIM & AIMBOT STATE \\ --
+-- // SILENT AIM STATE (__namecall) \\ --
 local SAFOV = 100
 local C1, C2 = nil, nil
 local SAConnections = {}
@@ -88,16 +90,16 @@ local HitPart = "HumanoidRootPart"
 local SnaplineDrawing = nil
 local CircleMode = "Center"
 local Tgt = nil
+local TgtPart = nil
 local HitChance = 100
 local SnaplinesEnabled = false
 local WallCheckEnabled = false
 local FOVOutlineHidden = false
 local FOVFilledHidden = false
+local SilentAimActive = false
 local HookInstalled = false
-
-local AimbotEnabled = false
-local AimbotHitPart = "Head"
-local AimbotSmooth = 5
+local OldNamecall = nil
+local OldMouseIndex = nil
 
 local saRayParams = RaycastParams.new()
 saRayParams.FilterType = Enum.RaycastFilterType.Blacklist
@@ -124,38 +126,100 @@ local function hideFOVDrawings()
     if SnaplineDrawing then pcall(function() SnaplineDrawing.Visible = false end) end
 end
 
-local function installMouseHook()
-    if HookInstalled then return end
-    local ok = pcall(function()
+local function getAimPoint(part)
+    local ox = (math.random() - 0.5) * 0.06
+    local oy = (math.random() - 0.5) * 0.05
+    local oz = (math.random() - 0.5) * 0.06
+    return part.Position + Vector3.new(ox, oy, oz)
+end
+
+local function isTargetStillValid(plr, part)
+    if not plr or plr.Parent ~= Players or plr == LP then return false end
+    if hasAnySelectedTarget() and SelectedTargets[plr.UserId] == nil then return false end
+    if not part or not part.Parent or not part:IsDescendantOf(Workspace) then return false end
+    local char = plr.Character
+    if not char or not part:IsDescendantOf(char) then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    return hum and hum.Health > 0
+end
+
+local function installSilentHooks()
+    if HookInstalled then return true end
+    local hookedAny = false
+
+    if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+        local okNc = pcall(function()
+            OldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+                if SilentAimActive then
+                    local method = getnamecallmethod()
+                    local cam = Workspace.CurrentCamera or Camera
+                    local part = TgtPart
+
+                    if part and isTargetStillValid(Tgt, part) then
+                        if (method == "ViewportPointToRay" or method == "ScreenPointToRay") and self == cam and cam then
+                            local origin = cam.CFrame.Position
+                            local aimPos = getAimPoint(part)
+                            return Ray.new(origin, (aimPos - origin).Unit * 1000)
+                        elseif self == Workspace then
+                            if method == "Raycast" then
+                                local args = { ... }
+                                local origin = args[1]
+                                if typeof(origin) == "Vector3" then
+                                    local aimPos = getAimPoint(part)
+                                    args[2] = (aimPos - origin).Unit * 1000
+                                    return OldNamecall(self, unpack(args))
+                                end
+                            elseif method == "FindPartOnRayWithIgnoreList"
+                                or method == "FindPartOnRayWithWhitelist"
+                                or method == "FindPartOnRay" then
+                                local args = { ... }
+                                local rayArg = args[1]
+                                if typeof(rayArg) == "Ray" then
+                                    local origin = rayArg.Origin
+                                    local aimPos = getAimPoint(part)
+                                    args[1] = Ray.new(origin, (aimPos - origin).Unit * 1000)
+                                    return OldNamecall(self, unpack(args))
+                                end
+                            end
+                        end
+                    end
+                end
+                return OldNamecall(self, ...)
+            end)
+        end)
+        if okNc and OldNamecall then
+            hookedAny = true
+        end
+    end
+
+    pcall(function()
         local mt = getrawmetatable(game)
         if not mt or type(mt.__index) ~= "function" then return end
-        local oldIndex = _G.OldMTIndex or mt.__index
+        local oldIndex = OldMouseIndex or _G.OldMTIndex or mt.__index
+        OldMouseIndex = oldIndex
         _G.OldMTIndex = oldIndex
         setreadonly(mt, false)
         mt.__index = newcclosure(function(self, idx)
-            if self == Mouse and (idx == "Hit" or idx == "Target") and Tgt and Tgt.Character then
-                if not hasAnySelectedTarget() or SelectedTargets[Tgt.UserId] ~= nil then
-                    local part = getTargetPart(Tgt.Character, HitPart)
-                    if part then
-                        if idx == "Hit" then
-                            return part.CFrame
-                        else
-                            return part
-                        end
-                    end
+            if SilentAimActive and self == Mouse and (idx == "Hit" or idx == "Target") then
+                local part = TgtPart
+                if part and isTargetStillValid(Tgt, part) then
+                    return idx == "Hit" and part.CFrame or part
                 end
             end
             return oldIndex(self, idx)
         end)
         setreadonly(mt, true)
-        HookInstalled = true
+        hookedAny = true
     end)
-    return ok
+
+    HookInstalled = hookedAny
+    return hookedAny
 end
 
-local function findBestTargetInFOV(CC, sc, partName)
-    local closest, dist = nil, SAFOV
+local function findBestSilentTarget(CC, sc)
+    local closestPlr, closestPart, bestDist = nil, nil, SAFOV
     local camPos = CC.CFrame.Position
+
     if WallCheckEnabled then
         local filterList = { CC }
         if LP and LP.Character then
@@ -169,7 +233,7 @@ local function findBestTargetInFOV(CC, sc, partName)
     for _, v in ipairs(Players:GetPlayers()) do
         if v ~= LP and v.Character then
             local allowedByTarget = (not targetLockActive) or (SelectedTargets[v.UserId] ~= nil)
-            local h = allowedByTarget and getTargetPart(v.Character, partName)
+            local h = allowedByTarget and getTargetPart(v.Character, HitPart)
             local hum = h and v.Character:FindFirstChildOfClass("Humanoid")
             if h and hum and hum.Health > 0 then
                 local pos, on = CC:WorldToViewportPoint(h.Position)
@@ -183,8 +247,10 @@ local function findBestTargetInFOV(CC, sc, partName)
                     if canTarget then
                         local dx, dy = pos.X - sc.X, pos.Y - sc.Y
                         local m = math.sqrt(dx * dx + dy * dy)
-                        if m <= SAFOV and m < dist then
-                            dist, closest = m, v
+                        if m <= SAFOV and m < bestDist then
+                            bestDist = m
+                            closestPlr = v
+                            closestPart = h
                         end
                     end
                 end
@@ -192,108 +258,76 @@ local function findBestTargetInFOV(CC, sc, partName)
         end
     end
 
-    return closest
+    return closestPlr, closestPart
 end
 
-local SilentAimActive = false
-
-local function updateCombatLoop()
-    local needLoop = SilentAimActive or AimbotEnabled
-    if not needLoop then
-        if SAConnections.RenderStepped then
-            pcall(function() SAConnections.RenderStepped:Disconnect() end)
-            SAConnections.RenderStepped = nil
-        end
-        Tgt = nil
-        hideFOVDrawings()
-        return
-    end
-
-    if SilentAimActive then
-        ensureDrawings()
-        installMouseHook()
-    else
-        Tgt = nil
-        hideFOVDrawings()
-    end
+local function startSilentAim()
+    SilentAimActive = true
+    ensureDrawings()
+    installSilentHooks()
 
     if SAConnections.RenderStepped then return end
 
     SAConnections.RenderStepped = RunService.RenderStepped:Connect(function()
+        if not SilentAimActive then
+            Tgt = nil
+            TgtPart = nil
+            hideFOVDrawings()
+            return
+        end
+
         local CC = Workspace.CurrentCamera
         if not CC or not Mouse then return end
+        Camera = CC
 
         local viewX, viewY = CC.ViewportSize.X * 0.5, CC.ViewportSize.Y * 0.5
         local screenCenter = Vector2.new(viewX, viewY)
         local sc = CircleMode == "Center" and screenCenter or Vector2.new(Mouse.X, Mouse.Y)
         local targetLockActive = hasAnySelectedTarget()
 
-        if SilentAimActive then
-            ensureDrawings()
-            C1.Position = sc; C1.Radius = SAFOV; C1.Color = Color3.fromRGB(0, 255, 0); C1.Filled = true; C1.Transparency = 0.2
-            C1.Visible = not FOVFilledHidden
-            C2.Position = sc; C2.Radius = SAFOV; C2.Color = Color3.fromRGB(130, 0, 255); C2.Thickness = 3; C2.Filled = false
-            C2.Visible = not FOVOutlineHidden
+        ensureDrawings()
+        C1.Position = sc; C1.Radius = SAFOV; C1.Color = Color3.fromRGB(0, 255, 0); C1.Filled = true; C1.Transparency = 0.2
+        C1.Visible = not FOVFilledHidden
+        C2.Position = sc; C2.Radius = SAFOV; C2.Color = Color3.fromRGB(130, 0, 255); C2.Thickness = 3; C2.Filled = false
+        C2.Visible = not FOVOutlineHidden
 
-            local closest = findBestTargetInFOV(CC, sc, HitPart)
-            if closest and math.random(1, 100) <= HitChance then
-                Tgt = closest
-            else
-                Tgt = nil
-            end
+        local closestPlr, closestPart = findBestSilentTarget(CC, sc)
+        if closestPlr and closestPart and math.random(1, 100) <= HitChance then
+            Tgt = closestPlr
+            TgtPart = closestPart
+        else
+            Tgt = nil
+            TgtPart = nil
+        end
 
-            local canDrawSnap = false
-            if SnaplinesEnabled and Tgt and Tgt.Character then
-                local part = getTargetPart(Tgt.Character, HitPart)
-                local hum = Tgt.Character:FindFirstChildOfClass("Humanoid")
-                local allowed = (not targetLockActive) or (SelectedTargets[Tgt.UserId] ~= nil)
-                if part and hum and hum.Health > 0 and allowed then
-                    local tgtPos, onScreen = CC:WorldToViewportPoint(part.Position)
-                    if onScreen and tgtPos.Z > 0 then
-                        local screenDist = (Vector2.new(tgtPos.X, tgtPos.Y) - sc).Magnitude
-                        if screenDist <= SAFOV then
-                            SnaplineDrawing.From = screenCenter
-                            SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
-                            SnaplineDrawing.Visible = true
-                            canDrawSnap = true
-                        end
+        local canDrawSnap = false
+        if SnaplinesEnabled and Tgt and TgtPart and isTargetStillValid(Tgt, TgtPart) then
+            local allowed = (not targetLockActive) or (SelectedTargets[Tgt.UserId] ~= nil)
+            if allowed then
+                local tgtPos, onScreen = CC:WorldToViewportPoint(TgtPart.Position)
+                if onScreen and tgtPos.Z > 0 then
+                    local screenDist = (Vector2.new(tgtPos.X, tgtPos.Y) - sc).Magnitude
+                    if screenDist <= SAFOV then
+                        SnaplineDrawing.From = screenCenter
+                        SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
+                        SnaplineDrawing.Visible = true
+                        canDrawSnap = true
                     end
                 end
             end
-
-            if not canDrawSnap and SnaplineDrawing then
-                SnaplineDrawing.Visible = false
-            end
-        else
-            Tgt = nil
-            hideFOVDrawings()
         end
 
-        if AimbotEnabled then
-            local aimTarget = findBestTargetInFOV(CC, sc, AimbotHitPart)
-            if aimTarget and aimTarget.Character then
-                local part = getTargetPart(aimTarget.Character, AimbotHitPart)
-                if part then
-                    local currentCF = CC.CFrame
-                    local goalCF = CFrame.lookAt(currentCF.Position, part.Position)
-                    local smoothVal = math.max(tonumber(AimbotSmooth) or 1, 1)
-                    local alpha = math.clamp(1 / smoothVal, 0.02, 1)
-                    CC.CFrame = currentCF:Lerp(goalCF, alpha)
-                end
-            end
+        if not canDrawSnap and SnaplineDrawing then
+            SnaplineDrawing.Visible = false
         end
     end)
-end
-
-local function startSilentAim()
-    SilentAimActive = true
-    updateCombatLoop()
 end
 
 local function stopSilentAim()
     SilentAimActive = false
     Tgt = nil
-    updateCombatLoop()
+    TgtPart = nil
+    hideFOVDrawings()
 end
 
 -- // CROSSHAIR STATE \\ --
@@ -463,7 +497,8 @@ RunService.RenderStepped:Connect(function()
     if ESPState.CustomFOV then
         Camera.FieldOfView = ESPState.CustomFOV
     end
-local showCorners = ESPState.Corners
+
+    local showCorners = ESPState.Corners
     local showName = ESPState.Name
     local showHealth = ESPState.HealthBar
     local showHighlight = ESPState.Highlight
@@ -648,42 +683,6 @@ SilentAimTab:CreateDropdown({
         if chosen == "Center" or chosen == "Follow Crosshair" then
             CircleMode = chosen
         end
-    end,
-})
-
-SilentAimTab:CreateSection("Aimbot")
-
-SilentAimTab:CreateToggle({
-    Name = "Enable Aimbot",
-    CurrentValue = false,
-    Flag = "AB_Enabled",
-    Callback = function(Value)
-        AimbotEnabled = not not Value
-        updateCombatLoop()
-    end,
-})
-
-SilentAimTab:CreateDropdown({
-    Name = "Aimbot Hit Part",
-    Options = { "Head", "Torso", "HumanoidRootPart" },
-    CurrentOption = { "Head" },
-    MultipleOptions = false,
-    Flag = "AB_HitPart",
-    Callback = function(Option)
-        local chosen = type(Option) == "table" and Option[1] or Option
-        if type(chosen) == "string" then AimbotHitPart = chosen end
-    end,
-})
-
-SilentAimTab:CreateSlider({
-    Name = "Aimbot Smooth",
-    Range = { 1, 30 },
-    Increment = 1,
-    Suffix = "",
-    CurrentValue = AimbotSmooth,
-    Flag = "AB_Smooth",
-    Callback = function(Value)
-        AimbotSmooth = Value
     end,
 })
 
