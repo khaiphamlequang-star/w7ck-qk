@@ -36,21 +36,24 @@ local ColorCorrection = Lighting:FindFirstChild("W7CK_ColorCorrection") or Insta
 ColorCorrection.Name = "W7CK_ColorCorrection"
 ColorCorrection.Parent = Lighting
 
--- // TARGET STATE \\ --
-local TargetEnabled = false
+-- // TARGET TOGGLE STATE \\ --
 local SelectedTargets = {}
 local TargetListCallbacks = {}
+local isRebuildingTargets = false
 
 local function hasAnySelectedTarget()
-    for _, plr in pairs(SelectedTargets) do
+    for userId, plr in pairs(SelectedTargets) do
         if plr and plr.Parent == Players then
             return true
+        else
+            SelectedTargets[userId] = nil
         end
     end
     return false
 end
 
 local function notifyTargetListChanged()
+    if isRebuildingTargets then return end
     for _, cb in ipairs(TargetListCallbacks) do
         pcall(cb)
     end
@@ -103,7 +106,7 @@ local function startSilentAim()
             saRayParams.FilterDescendantsInstances = { LP.Character, CC }
         end
 
-        local targetLockActive = TargetEnabled and hasAnySelectedTarget()
+        local targetLockActive = hasAnySelectedTarget()
 
         for _, v in ipairs(Players:GetPlayers()) do
             local allowedByTarget = (not targetLockActive) or (SelectedTargets[v.UserId] ~= nil)
@@ -157,7 +160,7 @@ local function startSilentAim()
         setreadonly(mt, false)
         mt.__index = newcclosure(function(self, idx)
             if self == Mouse and (idx == "Hit" or idx == "Target") and Tgt and Tgt.Character then
-                if not (TargetEnabled and hasAnySelectedTarget()) or SelectedTargets[Tgt.UserId] ~= nil then
+                if not hasAnySelectedTarget() or SelectedTargets[Tgt.UserId] ~= nil then
                     local part = Tgt.Character:FindFirstChild(HitPart)
                     if part then return (idx == "Hit" and part.CFrame or part) end
                 end
@@ -336,7 +339,7 @@ RunService.RenderStepped:Connect(function()
     local showHealth = ESPState.HealthBar
     local showHighlight = ESPState.Highlight
 
-    local targetLockActive = TargetEnabled and hasAnySelectedTarget()
+    local targetLockActive = hasAnySelectedTarget()
 
     local camPos = Camera.CFrame.Position
     local fovFactor = 1 / ((Camera.FieldOfView / 100) * 2) * 1000
@@ -440,7 +443,6 @@ local Window = Rayfield:CreateWindow({
 
 local CombatTab = Window:CreateTab("Combat", 4483345998)
 local VisualsTab = Window:CreateTab("Visuals", 4483345998)
-local TargetTab = Window:CreateTab("Target", 4483345998)
 
 CombatTab:CreateSection("Silent Aim")
 
@@ -550,6 +552,47 @@ CombatTab:CreateToggle({
     end,
 })
 
+CombatTab:CreateSection("Target Lock Players")
+
+local playerToggleElements = {}
+
+local function rebuildPlayerToggles()
+    isRebuildingTargets = true
+    for _, item in ipairs(playerToggleElements) do
+        pcall(function()
+            if item and typeof(item.Destroy) == "function" then
+                item:Destroy()
+            elseif item and item.Instance and item.Instance.Parent then
+                item.Instance:Destroy()
+            end
+        end)
+    end
+    table.clear(playerToggleElements)
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            local currentState = SelectedTargets[plr.UserId] ~= nil
+            local toggle = CombatTab:CreateToggle({
+                Name = plr.DisplayName,
+                CurrentValue = currentState,
+                Callback = function(Value)
+                    if isRebuildingTargets then return end
+                    if Value then
+                        SelectedTargets[plr.UserId] = plr
+                    else
+                        SelectedTargets[plr.UserId] = nil
+                    end
+                end,
+            })
+            table.insert(playerToggleElements, toggle)
+        end
+    end
+    isRebuildingTargets = false
+end
+
+table.insert(TargetListCallbacks, rebuildPlayerToggles)
+rebuildPlayerToggles()
+
 VisualsTab:CreateSection("Player Visuals")
 
 VisualsTab:CreateToggle({
@@ -638,65 +681,3 @@ VisualsTab:CreateSlider({
         ColorCorrection.Brightness = Value
     end,
 })
-
-TargetTab:CreateSection("Target Control")
-
-local playerListElements = {}
-
-local function rebuildTargetButtons()
-    for _, item in ipairs(playerListElements) do
-        pcall(function()
-            if item and typeof(item.Destroy) == "function" then
-                item:Destroy()
-            elseif item and item.Instance and item.Instance.Parent then
-                item.Instance:Destroy()
-            end
-        end)
-    end
-    table.clear(playerListElements)
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP then
-            local isSelected = SelectedTargets[plr.UserId] ~= nil
-            local label = (isSelected and "[ON] " or "[OFF] ") .. plr.DisplayName
-            local btn = TargetTab:CreateButton({
-                Name = label,
-                Callback = function()
-                    if SelectedTargets[plr.UserId] then
-                        SelectedTargets[plr.UserId] = nil
-                    else
-                        SelectedTargets[plr.UserId] = plr
-                    end
-                    rebuildTargetButtons()
-                end,
-            })
-            table.insert(playerListElements, btn)
-        end
-    end
-end
-
-TargetTab:CreateToggle({
-    Name = "on/off taget",
-    CurrentValue = false,
-    Flag = "Target_Enabled",
-    Callback = function(Value)
-        TargetEnabled = not not Value
-        if not TargetEnabled then
-            table.clear(SelectedTargets)
-        end
-        rebuildTargetButtons()
-    end,
-})
-
-TargetTab:CreateButton({
-    Name = "Clear All Targets",
-    Callback = function()
-        table.clear(SelectedTargets)
-        rebuildTargetButtons()
-    end,
-})
-
-TargetTab:CreateSection("Player List")
-
-table.insert(TargetListCallbacks, rebuildTargetButtons)
-rebuildTargetButtons()
