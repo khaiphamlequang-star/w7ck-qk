@@ -1,14 +1,18 @@
-task.spawn(function()
-    pcall(function()
-        loadstring(game:HttpGet("https://www.mspaint.cc/loader.luau", true))()
-    end)
-end)
-
 local COLOR_PURPLE = Color3.fromRGB(130, 0, 255)
 local COLOR_GREEN_BRIGHT = Color3.fromRGB(0, 255, 0)
 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local CoreGui = game:GetService("CoreGui")
+
 local function safeLoad(url)
     local ok, source = pcall(function()
+        if typeof(game.HttpGetAsync) == "function" then
+            return game:HttpGetAsync(url)
+        end
         return game:HttpGet(url, true)
     end)
     if not ok or type(source) ~= "string" or source == "" then
@@ -22,17 +26,11 @@ local function safeLoad(url)
     return runOk and result or nil
 end
 
-local library = safeLoad("https://raw.githubusercontent.com/cueshut/saves/main/criminality%20paste%20ui%20library")
-if not library then
-    warn("W7ck Qk: Khong tai duoc Criminality Lib")
+local Library = safeLoad("https://pastefy.app/PcHrq47J/raw")
+if not Library then
+    warn("W7ck Qk: Khong tai duoc UI moi tu pastefy.app/PcHrq47J/raw")
     return
 end
-
-local RunService = game:GetService("RunService")
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-local Lighting = game:GetService("Lighting")
-local CoreGui = game:GetService("CoreGui")
 
 local LP = Players.LocalPlayer
 local Mouse = LP and LP:GetMouse()
@@ -42,101 +40,10 @@ local ColorCorrection = Lighting:FindFirstChild("W7CK_ColorCorrection") or Insta
 ColorCorrection.Name = "W7CK_ColorCorrection"
 ColorCorrection.Parent = Lighting
 
-local window = library.new("W7ck Qk", "W7ck Qk")
-
-local function getUiContainer()
-    local ok, hui = pcall(function()
-        return typeof(gethui) == "function" and gethui() or nil
-    end)
-    if ok and hui then
-        return hui
-    end
-    return CoreGui
-end
-
-local menuVisible = true
-local function setMenuVisible(state)
-    menuVisible = state
-    pcall(function()
-        if window and typeof(window.toggle) == "function" then
-            window:toggle(state)
-            return
-        end
-    end)
-
-task.spawn(function()
-        local root = getUiContainer()
-        for _, gui in ipairs(root:GetChildren()) do
-            if gui:IsA("ScreenGui") and gui.Name ~= "W7ckQk_MobileToggleGui" then
-                for _, obj in ipairs(gui:GetDescendants()) do
-                    if (obj:IsA("Frame") or obj:IsA("CanvasGroup")) and obj.AbsoluteSize.X > 300 and obj.AbsoluteSize.Y > 180 then
-                        obj.Visible = state
-                        break
-                    end
-                end
-            end
-        end
-    end)
-end
-
-task.spawn(function()
-    task.wait(0.2)
-    local root = getUiContainer()
-    local oldGui = root:FindFirstChild("W7ckQk_MobileToggleGui")
-    if oldGui then oldGui:Destroy() end
-
-    local toggleGui = Instance.new("ScreenGui")
-    toggleGui.Name = "W7ckQk_MobileToggleGui"
-    toggleGui.ResetOnSpawn = false
-    toggleGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    toggleGui.Parent = root
-
-    local toggleBtn = Instance.new("TextButton")
-    toggleBtn.Name = "W7ckQk_ToggleBtn"
-    toggleBtn.Size = UDim2.fromOffset(82, 30)
-    toggleBtn.Position = UDim2.fromOffset(120, 12)
-    toggleBtn.BackgroundColor3 = Color3.fromRGB(22, 16, 32)
-    toggleBtn.TextColor3 = COLOR_GREEN_BRIGHT
-    toggleBtn.Font = Enum.Font.GothamBold
-    toggleBtn.TextSize = 12
-    toggleBtn.Text = "W7ck Qk"
-    toggleBtn.Active = true
-    toggleBtn.Draggable = true
-    toggleBtn.Parent = toggleGui
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 6)
-    corner.Parent = toggleBtn
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = COLOR_PURPLE
-    stroke.Thickness = 1.5
-    stroke.Parent = toggleBtn
-
-    toggleBtn.MouseButton1Click:Connect(function()
-        setMenuVisible(not menuVisible)
-        toggleBtn.TextColor3 = menuVisible and COLOR_GREEN_BRIGHT or COLOR_PURPLE
-    end)
-end)
-
-local combatTab = window.new_tab("rbxassetid://4483345998")
-local visualsTab = window.new_tab("rbxassetid://4483345998")
-local targetTab = window.new_tab("rbxassetid://4483345998")
-
-local combatSection = combatTab.new_section("Combat")
-local saSector = combatSection.new_sector("Silent Aim", "Left")
-local saOptSector = combatSection.new_sector("Silent Aim Options & Misc", "Right")
-
-local visualsSection = visualsTab.new_section("Visuals")
-local espSector = visualsSection.new_sector("Player Visuals", "Left")
-local worldSector = visualsSection.new_sector("World", "Right")
-
-local targetSection = targetTab.new_section("Target")
-local targetCtrlSector = targetSection.new_sector("Target Control", "Left")
-local targetListSector = targetSection.new_sector("Player List", "Right")
-
+-- // TARGET STATE \\ --
 local TargetEnabled = false
 local SelectedTargets = {}
+local TargetListCallbacks = {}
 
 local function hasAnySelectedTarget()
     for _, plr in pairs(SelectedTargets) do
@@ -147,6 +54,13 @@ local function hasAnySelectedTarget()
     return false
 end
 
+local function notifyTargetListChanged()
+    for _, cb in ipairs(TargetListCallbacks) do
+        pcall(cb)
+    end
+end
+
+-- // SILENT AIM STATE \\ --
 local SAFOV = 100
 local C1, C2 = nil, nil
 local SAConnections = {}
@@ -226,6 +140,7 @@ local function startSilentAim()
         if canDrawSnap and targetLockActive then
             canDrawSnap = SelectedTargets[Tgt.UserId] ~= nil
         end
+
         if canDrawSnap then
             local tgtPos, onScreen = CC:WorldToViewportPoint(Tgt.Character[HitPart].Position)
             if onScreen then
@@ -275,46 +190,7 @@ local function stopSilentAim()
     end)
 end
 
-saSector.element("Toggle", "Enable Silent Aim", false, function(v)
-    if v and v.Toggle then
-        startSilentAim()
-    else
-        stopSilentAim()
-    end
-end)
-
-saSector.element("Dropdown", "Hit Part", { options = { "Head", "Torso", "HumanoidRootPart" } }, function(v)
-    if v and v.Dropdown then HitPart = v.Dropdown end
-end)
-
-saSector.element("Slider", "FOV Size", { default = { min = 10, max = 500, default = SAFOV } }, function(v)
-    if v and v.Slider then SAFOV = v.Slider end
-end)
-
-saSector.element("Toggle", "Enable Snaplines", false, function(v)
-    SnaplinesEnabled = v and v.Toggle or false
-end)
-
-saSector.element("Slider", "Hit Chance %", { default = { min = 1, max = 100, default = HitChance } }, function(v)
-    if v and v.Slider then HitChance = v.Slider end
-end)
-
-saOptSector.element("Toggle", "Wall Check", false, function(v)
-    WallCheckEnabled = v and v.Toggle or false
-end)
-
-saOptSector.element("Toggle", "Hide Outline FOV", false, function(v)
-    FOVOutlineHidden = v and v.Toggle or false
-end)
-
-saOptSector.element("Toggle", "Hide Filled FOV", false, function(v)
-    FOVFilledHidden = v and v.Toggle or false
-end)
-
-saOptSector.element("Dropdown", "FOV Circle Mode", { options = { "Center", "Follow Crosshair" } }, function(v)
-    if v and v.Dropdown then CircleMode = v.Dropdown end
-end)
-
+-- // CROSSHAIR STATE \\ --
 local CrosshairConnection = nil
 local CrosshairObjects = nil
 
@@ -364,10 +240,7 @@ local function setCrosshair(enabled)
     for _, line in ipairs(CrosshairLines) do table.insert(CrosshairObjects, line) end
 end
 
-saOptSector.element("Toggle", "Crosshair", false, function(v)
-    setCrosshair(v and v.Toggle or false)
-end)
-
+-- // ESP & WORLD STATE \\ --
 local ESPState = {
     Highlight = false,
     Name = false,
@@ -376,134 +249,6 @@ local ESPState = {
     Corners = false,
     CustomFOV = nil,
 }
-
-espSector.element("Toggle", "Enable Highlight", false, function(v)
-    ESPState.Highlight = v and v.Toggle or false
-end)
-
-espSector.element("Toggle", "Show Names", false, function(v)
-    ESPState.Name = v and v.Toggle or false
-end)
-
-espSector.element("Toggle", "Show Health Bars", false, function(v)
-    ESPState.HealthBar = v and v.Toggle or false
-end)
-
-espSector.element("Toggle", "Show Distance", false, function(v)
-    ESPState.Distance = v and v.Toggle or false
-end)
-
-espSector.element("Toggle", "Show Corners (Box)", false, function(v)
-    ESPState.Corners = v and v.Toggle or false
-end)
-
-local defaultFov = Camera and Camera.FieldOfView or 70
-worldSector.element("Slider", "Field of View", { default = { min = 30, max = 150, default = defaultFov } }, function(v)
-    if v and v.Slider then
-        ESPState.CustomFOV = v.Slider
-        if Workspace.CurrentCamera then
-            Workspace.CurrentCamera.FieldOfView = v.Slider
-        end
-    end
-end)
-
-worldSector.element("Slider", "Saturation", { default = { min = 0, max = 5, default = 0 } }, function(v)
-    if v and v.Slider then
-        ColorCorrection.Saturation = v.Slider
-    end
-end)
-
-worldSector.element("Slider", "Brightness", { default = { min = 0, max = 5, default = 0 } }, function(v)
-    if v and v.Slider then
-        ColorCorrection.Brightness = v.Slider
-    end
-end)
-
-local TargetPlayerButtons = {}
-
-local function getPlayerDisplayOnly(plr)
-    return plr.DisplayName
-end
-
-local function refreshTargetButtonLabel(plr)
-    local entry = TargetPlayerButtons[plr.UserId]
-    if not entry then return end
-    local activeMark = SelectedTargets[plr.UserId] and "[ON] " or "[OFF] "
-    local text = activeMark .. getPlayerDisplayOnly(plr)
-    if entry.instance and entry.instance:IsA("TextButton") then
-        pcall(function() entry.instance.Text = text end)
-    end
-end
-
-local function removeTargetButton(userId)
-    local entry = TargetPlayerButtons[userId]
-    if entry then
-        if entry.instance then
-            pcall(function()
-                if entry.instance.Parent then
-                    entry.instance.Visible = false
-                    entry.instance:Destroy()
-                end
-            end)
-        end
-        TargetPlayerButtons[userId] = nil
-    end
-end
-
-targetCtrlSector.element("Toggle", "on/off taget", false, function(v)
-    TargetEnabled = v and v.Toggle or false
-    if not TargetEnabled then
-        table.clear(SelectedTargets)
-        for _, plr in ipairs(Players:GetPlayers()) do
-            refreshTargetButtonLabel(plr)
-        end
-    end
-end)
-
-targetCtrlSector.element("Button", "Clear All Targets", nil, function()
-    table.clear(SelectedTargets)
-    for _, plr in ipairs(Players:GetPlayers()) do
-        refreshTargetButtonLabel(plr)
-    end
-end)
-
-local function addPlayerToTargetList(plr)
-    if plr == LP or TargetPlayerButtons[plr.UserId] then return end
-    local label = "[OFF] " .. getPlayerDisplayOnly(plr)
-    local createdBtn = targetListSector.element("Button", label, nil, function()
-        if SelectedTargets[plr.UserId] then
-            SelectedTargets[plr.UserId] = nil
-        else
-            SelectedTargets[plr.UserId] = plr
-        end
-        refreshTargetButtonLabel(plr)
-    end)
-
-    local btnInstance = nil
-    if typeof(createdBtn) == "Instance" then
-        btnInstance = createdBtn
-    elseif type(createdBtn) == "table" then
-        for _, val in pairs(createdBtn) do
-            if typeof(val) == "Instance" and val:IsA("GuiObject") then
-                btnInstance = val
-                break
-            end
-        end
-    end
-
-    TargetPlayerButtons[plr.UserId] = {
-        btn = createdBtn,
-        instance = btnInstance,
-    }
-end
-
-for _, plr in ipairs(Players:GetPlayers()) do
-    addPlayerToTargetList(plr)
-end
-
-Players.PlayerAdded:Connect(function(plr)
-    addPlayerToTargetList(plr)
-end)
 
 local Drawings = {}
 local Highlights = {}
@@ -527,7 +272,6 @@ end
 
 local function removeESP(plr)
     SelectedTargets[plr.UserId] = nil
-    removeTargetButton(plr.UserId)
     if Drawings[plr] then
         for _, obj in pairs(Drawings[plr]) do
             if typeof(obj) == "table" then
@@ -542,7 +286,12 @@ local function removeESP(plr)
         pcall(function() Highlights[plr]:Destroy() end)
         Highlights[plr] = nil
     end
+    notifyTargetListChanged()
 end
+
+Players.PlayerAdded:Connect(function()
+    notifyTargetListChanged()
+end)
 
 Players.PlayerRemoving:Connect(removeESP)
 
@@ -675,3 +424,312 @@ RunService.RenderStepped:Connect(function()
         end
     end
 end)
+
+-- // UI ADAPTER FOR NEW LIBRARY \\ --
+local function tryCall(obj, names, ...)
+    if not obj then return nil end
+    for _, name in ipairs(names) do
+        local fn = obj[name]
+        if typeof(fn) == "function" then
+            local ok, res = pcall(fn, obj, ...)
+            if ok and res ~= nil then
+                return res
+            end
+            local ok2, res2 = pcall(fn, ...)
+            if ok2 and res2 ~= nil then
+                return res2
+            end
+        end
+    end
+    return nil
+end
+
+local window = tryCall(Library, { "CreateWindow", "NewWindow", "Window", "Init" }, {
+    Title = "W7ck Qk",
+    Name = "W7ck Qk",
+    Subtitle = "W7ck Qk",
+}) or tryCall(Library, { "CreateWindow", "NewWindow", "Window", "Init" }, "W7ck Qk")
+
+local function createTabSafe(title)
+    if not window then return nil end
+    return tryCall(window, { "AddTab", "CreateTab", "NewTab", "Tab" }, { Title = title, Name = title })
+        or tryCall(window, { "AddTab", "CreateTab", "NewTab", "Tab" }, title)
+end
+
+local function createSectionSafe(tab, title, side)
+    if not tab then return nil end
+    return tryCall(tab, { "AddSection", "CreateSection", "NewSection", "Section", "AddGroupbox" }, { Title = title, Name = title, Side = side })
+        or tryCall(tab, { "AddSection", "CreateSection", "NewSection", "Section", "AddGroupbox" }, title, side)
+        or tryCall(tab, { "AddSection", "CreateSection", "NewSection", "Section", "AddGroupbox" }, title)
+        or tab
+end
+
+local function extractBool(val)
+    if type(val) == "boolean" then return val end
+    if type(val) == "table" then
+        if val.Toggle ~= nil then return not not val.Toggle end
+        if val.Value ~= nil then return not not val.Value end
+    end
+    return false
+end
+
+local function extractNum(val, fallback)
+    if type(val) == "number" then return val end
+    if type(val) == "table" then
+        if type(val.Slider) == "number" then return val.Slider end
+        if type(val.Value) == "number" then return val.Value end
+    end
+    return fallback
+end
+
+local function extractStr(val, fallback)
+    if type(val) == "string" then return val end
+    if type(val) == "table" then
+        if type(val.Dropdown) == "string" then return val.Dropdown end
+        if type(val.Value) == "string" then return val.Value end
+    end
+    return fallback
+end
+
+local function addToggleSafe(parent, text, default, cb)
+    if not parent then return end
+    local wrapped = function(v)
+        cb(extractBool(v))
+    end
+    tryCall(parent, { "AddToggle", "Toggle", "CreateToggle" }, {
+        Text = text,
+        Name = text,
+        Title = text,
+        Default = default,
+        State = default,
+        Value = default,
+        Callback = wrapped,
+        Func = wrapped,
+    }) or tryCall(parent, { "AddToggle", "Toggle", "CreateToggle" }, text, default, wrapped)
+end
+
+local function addButtonSafe(parent, text, cb)
+    if not parent then return nil end
+    return tryCall(parent, { "AddButton", "Button", "CreateButton" }, {
+        Text = text,
+        Name = text,
+        Title = text,
+        Callback = cb,
+        Func = cb,
+    }) or tryCall(parent, { "AddButton", "Button", "CreateButton" }, text, cb)
+end
+
+local function addSliderSafe(parent, text, minVal, maxVal, defVal, cb)
+    if not parent then return end
+    local wrapped = function(v)
+        cb(extractNum(v, defVal))
+    end
+    tryCall(parent, { "AddSlider", "Slider", "CreateSlider" }, {
+        Text = text,
+        Name = text,
+        Title = text,
+        Min = minVal,
+        Max = maxVal,
+        Default = defVal,
+        Value = defVal,
+        Callback = wrapped,
+        Func = wrapped,
+    }) or tryCall(parent, { "AddSlider", "Slider", "CreateSlider" }, text, { min = minVal, max = maxVal, default = defVal }, wrapped)
+end
+
+local function addDropdownSafe(parent, text, options, default, cb)
+    if not parent then return end
+    local wrapped = function(v)
+        cb(extractStr(v, default))
+    end
+    tryCall(parent, { "AddDropdown", "Dropdown", "CreateDropdown" }, {
+        Text = text,
+        Name = text,
+        Title = text,
+        Values = options,
+        Options = options,
+        Default = default,
+        Callback = wrapped,
+        Func = wrapped,
+    }) or tryCall(parent, { "AddDropdown", "Dropdown", "CreateDropdown" }, text, { options = options }, wrapped)
+end
+
+local combatTab = createTabSafe("Combat")
+local visualsTab = createTabSafe("Visuals")
+local targetTab = createTabSafe("Target")
+
+local saSec = createSectionSafe(combatTab, "Silent Aim", "Left")
+local saOptSec = createSectionSafe(combatTab, "Options & Crosshair", "Right")
+local espSec = createSectionSafe(visualsTab, "Player Visuals", "Left")
+local worldSec = createSectionSafe(visualsTab, "World", "Right")
+local targetCtrlSec = createSectionSafe(targetTab, "Target Control", "Left")
+local targetListSec = createSectionSafe(targetTab, "Player List", "Right")
+
+addToggleSafe(saSec, "Enable Silent Aim", false, function(enabled)
+    if enabled then startSilentAim() else stopSilentAim() end
+end)
+
+addDropdownSafe(saSec, "Hit Part", { "Head", "Torso", "HumanoidRootPart" }, "HumanoidRootPart", function(part)
+    HitPart = part
+end)
+
+addSliderSafe(saSec, "FOV Size", 10, 500, SAFOV, function(val)
+    SAFOV = val
+end)
+
+addToggleSafe(saSec, "Enable Snaplines", false, function(enabled)
+    SnaplinesEnabled = enabled
+end)
+
+addSliderSafe(saSec, "Hit Chance %", 1, 100, HitChance, function(val)
+    HitChance = val
+end)
+
+addToggleSafe(saOptSec, "Wall Check", false, function(enabled)
+    WallCheckEnabled = enabled
+end)
+
+addToggleSafe(saOptSec, "Hide Outline FOV", false, function(hidden)
+    FOVOutlineHidden = hidden
+end)
+
+addToggleSafe(saOptSec, "Hide Filled FOV", false, function(hidden)
+    FOVFilledHidden = hidden
+end)
+
+addDropdownSafe(saOptSec, "FOV Circle Mode", { "Center", "Follow Crosshair" }, "Center", function(mode)
+    CircleMode = mode
+end)
+
+addToggleSafe(saOptSec, "Crosshair", false, function(enabled)
+    setCrosshair(enabled)
+end)
+
+addToggleSafe(espSec, "Enable Highlight", false, function(enabled)
+    ESPState.Highlight = enabled
+end)
+
+addToggleSafe(espSec, "Show Names", false, function(enabled)
+    ESPState.Name = enabled
+end)
+
+addToggleSafe(espSec, "Show Health Bars", false, function(enabled)
+    ESPState.HealthBar = enabled
+end)
+
+addToggleSafe(espSec, "Show Distance", false, function(enabled)
+    ESPState.Distance = enabled
+end)
+
+addToggleSafe(espSec, "Show Corners (Box)", false, function(enabled)
+    ESPState.Corners = enabled
+end)
+
+local initFov = Camera and Camera.FieldOfView or 70
+addSliderSafe(worldSec, "Field of View", 30, 150, initFov, function(val)
+    ESPState.CustomFOV = val
+    if Workspace.CurrentCamera then
+        Workspace.CurrentCamera.FieldOfView = val
+    end
+end)
+
+addSliderSafe(worldSec, "Saturation", 0, 5, 0, function(val)
+    ColorCorrection.Saturation = val
+end)
+
+addSliderSafe(worldSec, "Brightness", 0, 5, 0, function(val)
+    ColorCorrection.Brightness = val
+end)
+
+local TargetPlayerButtons = {}
+
+local function getPlayerDisplayOnly(plr)
+    return plr.DisplayName
+end
+
+local function refreshTargetButtonLabel(plr)
+    local entry = TargetPlayerButtons[plr.UserId]
+    if not entry then return end
+    local activeMark = SelectedTargets[plr.UserId] and "[ON] " or "[OFF] "
+    local label = activeMark .. getPlayerDisplayOnly(plr)
+    if entry.instance and entry.instance:IsA("TextButton") then
+        pcall(function() entry.instance.Text = label end)
+    end
+end
+
+local function removeTargetButton(userId)
+    local entry = TargetPlayerButtons[userId]
+    if entry then
+        if entry.instance then
+            pcall(function()
+                if entry.instance.Parent then
+                    entry.instance.Visible = false
+                    entry.instance:Destroy()
+                end
+            end)
+        end
+        TargetPlayerButtons[userId] = nil
+    end
+end
+
+local function addPlayerToTargetList(plr)
+    if plr == LP or TargetPlayerButtons[plr.UserId] then return end
+    local label = "[OFF] " .. getPlayerDisplayOnly(plr)
+    local created = addButtonSafe(targetListSec, label, function()
+        if SelectedTargets[plr.UserId] then
+            SelectedTargets[plr.UserId] = nil
+        else
+            SelectedTargets[plr.UserId] = plr
+        end
+        refreshTargetButtonLabel(plr)
+    end)
+
+    local btnInstance = nil
+    if typeof(created) == "Instance" then
+        btnInstance = created
+    elseif type(created) == "table" then
+        for _, v in pairs(created) do
+            if typeof(v) == "Instance" and v:IsA("GuiObject") then
+                btnInstance = v
+                break
+            end
+        end
+    end
+
+    TargetPlayerButtons[plr.UserId] = {
+        btn = created,
+        instance = btnInstance,
+    }
+end
+
+addToggleSafe(targetCtrlSec, "on/off taget", false, function(enabled)
+    TargetEnabled = enabled
+    if not TargetEnabled then
+        table.clear(SelectedTargets)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            refreshTargetButtonLabel(plr)
+        end
+    end
+end)
+
+addButtonSafe(targetCtrlSec, "Clear All Targets", function()
+    table.clear(SelectedTargets)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        refreshTargetButtonLabel(plr)
+    end
+end)
+
+for _, plr in ipairs(Players:GetPlayers()) do
+    addPlayerToTargetList(plr)
+end
+
+Players.PlayerAdded:Connect(function(plr)
+    addPlayerToTargetList(plr)
+end)
+
+local origRemoveESP = removeESP
+removeESP = function(plr)
+    removeTargetButton(plr.UserId)
+    origRemoveESP(plr)
+end
+Players.PlayerRemoving:Connect(removeESP)
