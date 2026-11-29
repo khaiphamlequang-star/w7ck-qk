@@ -36,24 +36,35 @@ local ColorCorrection = Lighting:FindFirstChild("W7CK_ColorCorrection") or Insta
 ColorCorrection.Name = "W7CK_ColorCorrection"
 ColorCorrection.Parent = Lighting
 
--- // TARGET TOGGLE STATE \\ --
+-- // TARGET STATE \\ --
 local SelectedTargets = {}
 local TargetListCallbacks = {}
 local isRebuildingTargets = false
+local pendingTargetRebuild = false
+
+local function pruneInvalidTargets()
+    for userId, plr in pairs(SelectedTargets) do
+        if not plr or plr.Parent ~= Players then
+            SelectedTargets[userId] = nil
+        end
+    end
+end
 
 local function hasAnySelectedTarget()
-    for userId, plr in pairs(SelectedTargets) do
+    pruneInvalidTargets()
+    for _, plr in pairs(SelectedTargets) do
         if plr and plr.Parent == Players then
             return true
-        else
-            SelectedTargets[userId] = nil
         end
     end
     return false
 end
 
 local function notifyTargetListChanged()
-    if isRebuildingTargets then return end
+    if isRebuildingTargets then
+        pendingTargetRebuild = true
+        return
+    end
     for _, cb in ipairs(TargetListCallbacks) do
         pcall(cb)
     end
@@ -123,7 +134,9 @@ local function startSilentAim()
                     if canTarget then
                         local dx, dy = pos.X - sc.X, pos.Y - sc.Y
                         local m = math.sqrt(dx * dx + dy * dy)
-                        if m < dist then dist, closest = m, v end
+                        if m <= SAFOV and m < dist then
+                            dist, closest = m, v
+                        end
                     end
                 end
             end
@@ -135,22 +148,27 @@ local function startSilentAim()
             Tgt = nil
         end
 
-        local canDrawSnap = SnaplinesEnabled and Tgt and Tgt.Character and Tgt.Character:FindFirstChild(HitPart)
-        if canDrawSnap and targetLockActive then
-            canDrawSnap = SelectedTargets[Tgt.UserId] ~= nil
+        local canDrawSnap = false
+        if SnaplinesEnabled and Tgt and Tgt.Character then
+            local part = Tgt.Character:FindFirstChild(HitPart)
+            local hum = Tgt.Character:FindFirstChildOfClass("Humanoid")
+            local allowed = (not targetLockActive) or (SelectedTargets[Tgt.UserId] ~= nil)
+            if part and hum and hum.Health > 0 and allowed then
+                local tgtPos, onScreen = CC:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local screenDist = (Vector2.new(tgtPos.X, tgtPos.Y) - sc).Magnitude
+                    if screenDist <= SAFOV then
+                        SnaplineDrawing.From = screenCenter
+                        SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
+                        SnaplineDrawing.Visible = true
+                        canDrawSnap = true
+                    end
+                end
+            end
         end
 
-        if canDrawSnap then
-            local tgtPos, onScreen = CC:WorldToViewportPoint(Tgt.Character[HitPart].Position)
-            if onScreen then
-                SnaplineDrawing.From = screenCenter
-                SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
-                SnaplineDrawing.Visible = true
-            else
-                SnaplineDrawing.Visible = false
-            end
-        else
-            if SnaplineDrawing then SnaplineDrawing.Visible = false end
+        if not canDrawSnap and SnaplineDrawing then
+            SnaplineDrawing.Visible = false
         end
     end)
 
@@ -270,7 +288,9 @@ local function hideESP(plr)
 end
 
 local function removeESP(plr)
-    SelectedTargets[plr.UserId] = nil
+    if plr and plr.UserId then
+        SelectedTargets[plr.UserId] = nil
+    end
     if Drawings[plr] then
         for _, obj in pairs(Drawings[plr]) do
             if typeof(obj) == "table" then
@@ -441,12 +461,18 @@ local Window = Rayfield:CreateWindow({
     KeySystem = false,
 })
 
-local CombatTab = Window:CreateTab("Combat", 4483345998)
-local VisualsTab = Window:CreateTab("Visuals", 4483345998)
+-- Tab 1: Silent Aim
+local SilentAimTab = Window:CreateTab("Silent Aim", 4483345998)
+-- Tab 2: ESP
+local ESPTab = Window:CreateTab("ESP", 4483345998)
+-- Tab 3: Target
+local TargetTab = Window:CreateTab("Target", 4483345998)
+-- Tab 4: Misc
+local MiscTab = Window:CreateTab("Misc", 4483345998)
 
-CombatTab:CreateSection("Silent Aim")
+SilentAimTab:CreateSection("Silent Aim")
 
-CombatTab:CreateToggle({
+SilentAimTab:CreateToggle({
     Name = "Enable Silent Aim",
     CurrentValue = false,
     Flag = "SA_Enabled",
@@ -455,7 +481,7 @@ CombatTab:CreateToggle({
     end,
 })
 
-CombatTab:CreateDropdown({
+SilentAimTab:CreateDropdown({
     Name = "Hit Part",
     Options = { "Head", "Torso", "HumanoidRootPart" },
     CurrentOption = { "HumanoidRootPart" },
@@ -467,7 +493,7 @@ CombatTab:CreateDropdown({
     end,
 })
 
-CombatTab:CreateSlider({
+SilentAimTab:CreateSlider({
     Name = "FOV Size",
     Range = { 10, 500 },
     Increment = 1,
@@ -479,16 +505,7 @@ CombatTab:CreateSlider({
     end,
 })
 
-CombatTab:CreateToggle({
-    Name = "Enable Snaplines",
-    CurrentValue = false,
-    Flag = "SA_Snaplines",
-    Callback = function(Value)
-        SnaplinesEnabled = not not Value
-    end,
-})
-
-CombatTab:CreateSlider({
+SilentAimTab:CreateSlider({
     Name = "Hit Chance %",
     Range = { 1, 100 },
     Increment = 1,
@@ -500,9 +517,7 @@ CombatTab:CreateSlider({
     end,
 })
 
-CombatTab:CreateSection("Silent Aim Options & Misc")
-
-CombatTab:CreateToggle({
+SilentAimTab:CreateToggle({
     Name = "Wall Check",
     CurrentValue = false,
     Flag = "SA_WallCheck",
@@ -511,25 +526,7 @@ CombatTab:CreateToggle({
     end,
 })
 
-CombatTab:CreateToggle({
-    Name = "Hide Outline FOV",
-    CurrentValue = false,
-    Flag = "SA_HideOutline",
-    Callback = function(Value)
-        FOVOutlineHidden = not not Value
-    end,
-})
-
-CombatTab:CreateToggle({
-    Name = "Hide Filled FOV",
-    CurrentValue = false,
-    Flag = "SA_HideFilled",
-    Callback = function(Value)
-        FOVFilledHidden = not not Value
-    end,
-})
-
-CombatTab:CreateDropdown({
+SilentAimTab:CreateDropdown({
     Name = "FOV Circle Mode",
     Options = { "Center", "Follow Crosshair" },
     CurrentOption = { "Center" },
@@ -543,59 +540,9 @@ CombatTab:CreateDropdown({
     end,
 })
 
-CombatTab:CreateToggle({
-    Name = "Crosshair",
-    CurrentValue = false,
-    Flag = "SA_Crosshair",
-    Callback = function(Value)
-        setCrosshair(not not Value)
-    end,
-})
+ESPTab:CreateSection("Player Visuals")
 
-CombatTab:CreateSection("Target Lock Players")
-
-local playerToggleElements = {}
-
-local function rebuildPlayerToggles()
-    isRebuildingTargets = true
-    for _, item in ipairs(playerToggleElements) do
-        pcall(function()
-            if item and typeof(item.Destroy) == "function" then
-                item:Destroy()
-            elseif item and item.Instance and item.Instance.Parent then
-                item.Instance:Destroy()
-            end
-        end)
-    end
-    table.clear(playerToggleElements)
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP then
-            local currentState = SelectedTargets[plr.UserId] ~= nil
-            local toggle = CombatTab:CreateToggle({
-                Name = plr.DisplayName,
-                CurrentValue = currentState,
-                Callback = function(Value)
-                    if isRebuildingTargets then return end
-                    if Value then
-                        SelectedTargets[plr.UserId] = plr
-                    else
-                        SelectedTargets[plr.UserId] = nil
-                    end
-                end,
-            })
-            table.insert(playerToggleElements, toggle)
-        end
-    end
-    isRebuildingTargets = false
-end
-
-table.insert(TargetListCallbacks, rebuildPlayerToggles)
-rebuildPlayerToggles()
-
-VisualsTab:CreateSection("Player Visuals")
-
-VisualsTab:CreateToggle({
+ESPTab:CreateToggle({
     Name = "Enable Highlight",
     CurrentValue = false,
     Flag = "ESP_Highlight",
@@ -604,7 +551,7 @@ VisualsTab:CreateToggle({
     end,
 })
 
-VisualsTab:CreateToggle({
+ESPTab:CreateToggle({
     Name = "Show Names",
     CurrentValue = false,
     Flag = "ESP_Name",
@@ -613,7 +560,7 @@ VisualsTab:CreateToggle({
     end,
 })
 
-VisualsTab:CreateToggle({
+ESPTab:CreateToggle({
     Name = "Show Health Bars",
     CurrentValue = false,
     Flag = "ESP_HealthBar",
@@ -622,7 +569,7 @@ VisualsTab:CreateToggle({
     end,
 })
 
-VisualsTab:CreateToggle({
+ESPTab:CreateToggle({
     Name = "Show Distance",
     CurrentValue = false,
     Flag = "ESP_Distance",
@@ -631,7 +578,7 @@ VisualsTab:CreateToggle({
     end,
 })
 
-VisualsTab:CreateToggle({
+ESPTab:CreateToggle({
     Name = "Show Corners (Box)",
     CurrentValue = false,
     Flag = "ESP_Corners",
@@ -640,10 +587,10 @@ VisualsTab:CreateToggle({
     end,
 })
 
-VisualsTab:CreateSection("World")
+ESPTab:CreateSection("World")
 
 local initFov = Camera and Camera.FieldOfView or 70
-VisualsTab:CreateSlider({
+ESPTab:CreateSlider({
     Name = "Field of View",
     Range = { 30, 150 },
     Increment = 1,
@@ -658,7 +605,7 @@ VisualsTab:CreateSlider({
     end,
 })
 
-VisualsTab:CreateSlider({
+ESPTab:CreateSlider({
     Name = "Saturation",
     Range = { 0, 5 },
     Increment = 0.1,
@@ -670,7 +617,7 @@ VisualsTab:CreateSlider({
     end,
 })
 
-VisualsTab:CreateSlider({
+ESPTab:CreateSlider({
     Name = "Brightness",
     Range = { 0, 5 },
     Increment = 0.1,
@@ -679,5 +626,113 @@ VisualsTab:CreateSlider({
     Flag = "World_Brightness",
     Callback = function(Value)
         ColorCorrection.Brightness = Value
+    end,
+})
+
+TargetTab:CreateSection("Target")
+
+local playerToggleElements = {}
+local rebuildGeneration = 0
+
+local function destroyOldTargetElements()
+    for _, item in ipairs(playerToggleElements) do
+        pcall(function()
+            if item and typeof(item.Destroy) == "function" then
+                item:Destroy()
+            end
+            if item and item.Instance and item.Instance.Parent then
+                item.Instance:Destroy()
+            end
+        end)
+    end
+    table.clear(playerToggleElements)
+end
+
+local function rebuildPlayerToggles()
+    rebuildGeneration = rebuildGeneration + 1
+    local myGen = rebuildGeneration
+    isRebuildingTargets = true
+
+    pruneInvalidTargets()
+    destroyOldTargetElements()
+
+    local seenUserIds = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and plr.Parent == Players and not seenUserIds[plr.UserId] then
+            seenUserIds[plr.UserId] = true
+            local currentState = SelectedTargets[plr.UserId] ~= nil
+            local toggle = TargetTab:CreateToggle({
+                Name = plr.DisplayName,
+                CurrentValue = currentState,
+                Callback = function(Value)
+                    if isRebuildingTargets or myGen ~= rebuildGeneration then return end
+                    if plr.Parent ~= Players then
+                        SelectedTargets[plr.UserId] = nil
+                        return
+                    end
+                    if Value then
+                        SelectedTargets[plr.UserId] = plr
+                    else
+                        SelectedTargets[plr.UserId] = nil
+                    end
+                end,
+            })
+            table.insert(playerToggleElements, toggle)
+        end
+    end
+
+    isRebuildingTargets = false
+    if pendingTargetRebuild and myGen == rebuildGeneration then
+        pendingTargetRebuild = false
+        task.defer(rebuildPlayerToggles)
+    end
+end
+
+TargetTab:CreateButton({
+    Name = "Clear All Targets",
+    Callback = function()
+        table.clear(SelectedTargets)
+        rebuildPlayerToggles()
+    end,
+})
+
+table.insert(TargetListCallbacks, rebuildPlayerToggles)
+rebuildPlayerToggles()
+
+MiscTab:CreateSection("Misc")
+
+MiscTab:CreateToggle({
+    Name = "Enable Snaplines",
+    CurrentValue = false,
+    Flag = "Misc_Snaplines",
+    Callback = function(Value)
+        SnaplinesEnabled = not not Value
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Hide Outline FOV",
+    CurrentValue = false,
+    Flag = "Misc_HideOutline",
+    Callback = function(Value)
+        FOVOutlineHidden = not not Value
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Hide Filled FOV",
+    CurrentValue = false,
+    Flag = "Misc_HideFilled",
+    Callback = function(Value)
+        FOVFilledHidden = not not Value
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Crosshair",
+    CurrentValue = false,
+    Flag = "Misc_Crosshair",
+    Callback = function(Value)
+        setCrosshair(not not Value)
     end,
 })
