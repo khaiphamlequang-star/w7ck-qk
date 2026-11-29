@@ -463,8 +463,7 @@ RunService.RenderStepped:Connect(function()
     if ESPState.CustomFOV then
         Camera.FieldOfView = ESPState.CustomFOV
     end
-
-    local showCorners = ESPState.Corners
+local showCorners = ESPState.Corners
     local showName = ESPState.Name
     local showHealth = ESPState.HealthBar
     local showHighlight = ESPState.Highlight
