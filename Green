@@ -1,0 +1,485 @@
+local COLOR_PURPLE = Color3.fromRGB(130, 0, 255)
+local COLOR_GREEN_BRIGHT = Color3.fromRGB(0, 255, 0)
+
+local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
+Library:SetDPIScale(95)
+Library:SetWatermarkVisibility(false)
+
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local CoreGui = game:GetService("CoreGui")
+local LP = Players.LocalPlayer
+local Mouse = LP:GetMouse()
+local Camera = Workspace.CurrentCamera
+
+local ColorCorrection = Lighting:FindFirstChild("W7CK_ColorCorrection") or Instance.new("ColorCorrectionEffect")
+ColorCorrection.Name = "W7CK_ColorCorrection"
+ColorCorrection.Parent = Lighting
+
+Library:Notify({ Title = "W7ck QK", Description = "Script Loaded", Time = 5 })
+
+local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
+local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+
+local Window = Library:CreateWindow({
+    Title = "W7ck QK",
+    Footer = "Purple & Green Theme",
+    Icon = nil, 
+    NotifySide = "Right",
+    ShowCustomCursor = false,
+})
+
+task.spawn(function()
+    task.wait(0.15)
+    local uiRoot = (gethui and gethui()) or CoreGui
+    for _, gui in ipairs(uiRoot:GetChildren()) do
+        if gui:IsA("ScreenGui") then
+            for _, obj in ipairs(gui:GetDescendants()) do
+                if (obj:IsA("Frame") or obj:IsA("CanvasGroup")) and obj.AbsoluteSize.X > 350 and obj.AbsoluteSize.Y > 200 then
+                    local cam = Workspace.CurrentCamera
+                    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+                    local targetW = math.clamp(math.floor(vp.X * 0.62), 420, 660)
+                    local targetH = math.clamp(math.floor(vp.Y * 0.66), 240, 420)
+                    obj.Size = UDim2.fromOffset(targetW, targetH)
+                    obj.Position = UDim2.fromOffset(math.floor(vp.X * 0.14), math.floor(vp.Y * 0.17))
+                    break
+                end
+            end
+        end
+    end
+end)
+
+local Tabs = {
+    Combat = Window:AddTab("Combat", "swords"),
+    Esp = Window:AddTab("Visuals", "eye"),
+    Target = Window:AddTab("Target", "crosshair"),
+    ['Settings'] = Window:AddTab('Config', 'settings'), 
+}
+
+local Options = Library.Options
+local Toggles = Library.Toggles
+
+local TargetEnabled = false
+local SelectedTargets = {}
+
+local function hasAnySelectedTarget()
+    for _, plr in pairs(SelectedTargets) do
+        if plr and plr.Parent == Players then
+            return true
+        end
+    end
+    return false
+end
+
+local SAGroup = Tabs.Combat:AddLeftGroupbox("Silent Aim", "crosshair")
+local SAFOV = 100
+local C1, C2 = nil, nil
+local SAConnections = {}
+local HitPart = "HumanoidRootPart"
+local SnaplineDrawing = nil
+local CircleMode = "Center"
+local Tgt = nil
+local HitChance = 100
+
+local saRayParams = RaycastParams.new()
+saRayParams.FilterType = Enum.RaycastFilterType.Blacklist
+
+local SAToggle = SAGroup:AddToggle("SilentAimToggle", {
+    Text = "Enable Silent Aim",
+    Default = false,
+    Callback = function(Value)
+        if Value then
+            local CC = Workspace.CurrentCamera
+            C1 = Drawing.new("Circle") 
+            C2 = Drawing.new("Circle") 
+            
+            SnaplineDrawing = Drawing.new("Line")
+            SnaplineDrawing.Color = Color3.fromRGB(160, 32, 240)
+            SnaplineDrawing.Thickness = 1.5
+            SnaplineDrawing.Visible = false
+
+            SAConnections.RenderStepped = RunService.RenderStepped:Connect(function()
+                local viewX, viewY = CC.ViewportSize.X * 0.5, CC.ViewportSize.Y * 0.5
+                local screenCenter = Vector2.new(viewX, viewY)
+                local sc = CircleMode == "Center" and screenCenter or Vector2.new(Mouse.X, Mouse.Y)
+                
+                C1.Position = sc; C1.Radius = SAFOV; C1.Color = Color3.fromRGB(0, 255, 0); C1.Filled = true; C1.Transparency = 0.2
+                C1.Visible = Toggles.SAFOVFilledToggle and (not Toggles.SAFOVFilledToggle.Value) or false
+                C2.Position = sc; C2.Radius = SAFOV; C2.Color = Color3.fromRGB(130, 0, 255); C2.Thickness = 3; C2.Filled = false
+                C2.Visible = Toggles.SAFOVOutlineToggle and (not Toggles.SAFOVOutlineToggle.Value) or false
+
+                local closest, dist = nil, SAFOV
+                local camPos = CC.CFrame.Position
+                local useWallCheck = Toggles.SAWallCheck and Toggles.SAWallCheck.Value
+                if useWallCheck then
+                    saRayParams.FilterDescendantsInstances = {LP.Character, CC}
+                end
+
+                local targetLockActive = TargetEnabled and hasAnySelectedTarget()
+
+                for _, v in ipairs(Players:GetPlayers()) do
+                    local allowedByTarget = (not targetLockActive) or (SelectedTargets[v.UserId] ~= nil)
+                    local h = allowedByTarget and v.Character and v.Character:FindFirstChild(HitPart)
+                    if v ~= LP and h then
+                        local hum = v.Character:FindFirstChildOfClass("Humanoid")
+                        local pos, on = CC:WorldToViewportPoint(h.Position)
+                        if on and hum and hum.Health > 0 then
+                            local canTarget = true
+                            if useWallCheck then
+                                local result = Workspace:Raycast(camPos, (h.Position - camPos).Unit * 1000, saRayParams)
+                                canTarget = not result or result.Instance:IsDescendantOf(v.Character)
+                            end
+                            if canTarget then
+                                local dx, dy = pos.X - sc.X, pos.Y - sc.Y
+                                local m = math.sqrt(dx * dx + dy * dy)
+                                if m < dist then dist, closest = m, v end
+                            end
+                        end
+                    end
+                end
+                
+                if closest and math.random(1, 100) <= HitChance then
+                    Tgt = closest
+                else
+                    Tgt = nil
+                end
+
+                local snapEnabled = Toggles.SASnaplinesToggle and Toggles.SASnaplinesToggle.Value
+                local canDrawSnap = snapEnabled and Tgt and Tgt.Character and Tgt.Character:FindFirstChild(HitPart)
+                if canDrawSnap and targetLockActive then
+                    canDrawSnap = SelectedTargets[Tgt.UserId] ~= nil
+                end
+
+                if canDrawSnap then
+                    local tgtPos, onScreen = CC:WorldToViewportPoint(Tgt.Character[HitPart].Position)
+                    if onScreen then
+                        SnaplineDrawing.From = screenCenter
+                        SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
+                        SnaplineDrawing.Visible = true
+                    else
+                        SnaplineDrawing.Visible = false
+                    end
+                else
+                    if SnaplineDrawing then SnaplineDrawing.Visible = false end
+                end
+            end)
+
+            local mt = getrawmetatable(game)
+            local oldIndex = mt.__index
+            setreadonly(mt, false)
+            mt.__index = newcclosure(function(self, idx)
+                if self == Mouse and (idx == "Hit" or idx == "Target") and Tgt and Tgt.Character then
+                    if not (TargetEnabled and hasAnySelectedTarget()) or SelectedTargets[Tgt.UserId] ~= nil then
+                        local part = Tgt.Character:FindFirstChild(HitPart)
+                        if part then return (idx == "Hit" and part.CFrame or part) end
+                    end
+                end
+                return oldIndex(self, idx)
+            end)
+            setreadonly(mt, true)
+            _G.OldMTIndex = oldIndex
+        else
+            for _, conn in pairs(SAConnections) do conn:Disconnect() end
+            SAConnections = {}
+            if C1 then C1:Remove(); C1 = nil end; if C2 then C2:Remove(); C2 = nil end
+            if SnaplineDrawing then SnaplineDrawing:Remove(); SnaplineDrawing = nil end
+            Tgt = nil
+            local mt = getrawmetatable(game)
+            setreadonly(mt, false); mt.__index = _G.OldMTIndex or mt.__index; setreadonly(mt, true)
+        end
+    end
+})
+
+SAGroup:AddDropdown("SAHitPartDropdown",{ Text="Hit Part", Values={"Head","Torso","HumanoidRootPart"}, Default="HumanoidRootPart", Callback=function(Value) HitPart=Value end })
+SAGroup:AddSlider("SAFOVSlider", { Text = "FOV Size", Default = SAFOV, Min = 10, Max = 500, Rounding = 1, Callback = function(Value) SAFOV = Value end })
+SAGroup:AddToggle("SASnaplinesToggle", { Text = "Enable Snaplines", Default = false })
+SAGroup:AddSlider("SAHitChance", { Text = "Hit Chance %", Default = HitChance, Min = 1, Max = 100, Rounding = 1, Callback = function(Value) HitChance = Value end })
+
+local SAOptionsGroup = Tabs.Combat:AddRightGroupbox("Silent Aim Options", "eye")
+SAOptionsGroup:AddToggle("SAWallCheck", { Text = "Wall Check", Default = false })
+SAOptionsGroup:AddToggle("SAFOVOutlineToggle",{Text="Outline FOV", Default=false})
+SAOptionsGroup:AddToggle("SAFOVFilledToggle",{Text="Filled FOV", Default=false})
+SAOptionsGroup:AddDropdown("SAFOVModeDropdown", { Text = "FOV Circle Mode", Values = {"Center", "Follow Crosshair"}, Default = "Center", Callback = function(Value) CircleMode = Value end })
+
+local ESPGroup = Tabs.Esp:AddLeftGroupbox("Player Visuals", "eye")
+
+local ESPHighlightToggle = ESPGroup:AddToggle("ESPEnabled", {Text = "Enable Highlight", Default = false})
+local ESPNameToggle = ESPGroup:AddToggle("ESPName", {Text = "Show Names", Default = false})
+local ESPHealthToggle = ESPGroup:AddToggle("ESPHealthBar", {Text = "Show Health Bars", Default = false})
+local ESPDistanceToggle = ESPGroup:AddToggle("ESPDistance", {Text = "Show Distance", Default = false})
+local ESPCornersToggle = ESPGroup:AddToggle("ESPCorners", {Text = "Show Corners (Box)", Default = false})
+
+local WorldGroup = Tabs.Esp:AddRightGroupbox("World", "globe")
+
+WorldGroup:AddSlider("WorldFOV", {
+    Text = "Field of View",
+    Default = Camera.FieldOfView,
+    Min = 30,
+    Max = 150,
+    Rounding = 0,
+    Callback = function(Value)
+        Camera.FieldOfView = Value
+    end
+})
+
+WorldGroup:AddSlider("WorldSaturation", {
+    Text = "Saturation",
+    Default = 0,
+    Min = 0,
+    Max = 5,
+    Rounding = 1,
+    Callback = function(Value)
+        ColorCorrection.Saturation = Value
+    end
+})
+
+WorldGroup:AddSlider("WorldBrightness", {
+    Text = "Brightness",
+    Default = 0,
+    Min = 0,
+    Max = 5,
+    Rounding = 1,
+    Callback = function(Value)
+        ColorCorrection.Brightness = Value
+    end
+})
+
+local TargetControlGroup = Tabs.Target:AddLeftGroupbox("Target Control", "crosshair")
+local TargetListGroup = Tabs.Target:AddRightGroupbox("Player List (All ID)", "users")
+
+local TargetPlayerButtons = {}
+
+local function refreshTargetButtonLabel(plr)
+    local btn = TargetPlayerButtons[plr.UserId]
+    if btn and btn.SetText then
+        local activeMark = SelectedTargets[plr.UserId] and "[ON] " or "[OFF] "
+        pcall(function()
+            btn:SetText(activeMark .. plr.DisplayName .. " (" .. plr.Name .. ") [" .. tostring(plr.UserId) .. "]")
+        end)
+    end
+end
+
+TargetControlGroup:AddToggle("TargetSystemToggle", {
+    Text = "on/off taget",
+    Default = false,
+    Callback = function(Value)
+        TargetEnabled = Value
+        if not Value then
+            table.clear(SelectedTargets)
+            for _, plr in ipairs(Players:GetPlayers()) do
+                refreshTargetButtonLabel(plr)
+            end
+        end
+    end
+})
+
+TargetControlGroup:AddButton({
+    Text = "Clear All Targets",
+    Func = function()
+        table.clear(SelectedTargets)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            refreshTargetButtonLabel(plr)
+        end
+    end
+})
+
+local function addPlayerToTargetList(plr)
+    if plr == LP or TargetPlayerButtons[plr.UserId] then return end
+    local label = "[OFF] " .. plr.DisplayName .. " (" .. plr.Name .. ") [" .. tostring(plr.UserId) .. "]"
+    local btn = TargetListGroup:AddButton({
+        Text = label,
+        Func = function()
+            if SelectedTargets[plr.UserId] then
+                SelectedTargets[plr.UserId] = nil
+            else
+                SelectedTargets[plr.UserId] = plr
+            end
+            refreshTargetButtonLabel(plr)
+        end
+    })
+    TargetPlayerButtons[plr.UserId] = btn
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+    addPlayerToTargetList(plr)
+end
+
+Players.PlayerAdded:Connect(function(plr)
+    addPlayerToTargetList(plr)
+end)
+
+local Drawings = {}
+local Highlights = {}
+
+local function hideESP(plr)
+    if Drawings[plr] then
+        for _, obj in pairs(Drawings[plr]) do
+            if typeof(obj) == "table" then
+                for _, l in pairs(obj) do l.Visible = false end
+            else
+                obj.Visible = false
+            end
+        end
+    end
+    if Highlights[plr] then
+        Highlights[plr].Enabled = false
+    end
+end
+
+local function removeESP(plr)
+    SelectedTargets[plr.UserId] = nil
+    TargetPlayerButtons[plr.UserId] = nil
+    if Drawings[plr] then
+        for _, obj in pairs(Drawings[plr]) do
+            if typeof(obj) == "table" then
+                for _, d in pairs(obj) do d:Remove() end
+            else obj:Remove() end
+        end
+        Drawings[plr] = nil
+    end
+    if Highlights[plr] then Highlights[plr]:Destroy(); Highlights[plr] = nil end
+end
+
+Players.PlayerRemoving:Connect(removeESP)
+
+local function createESP(plr)
+    if plr == LP then return end
+    local corners = {}
+    for i = 1, 8 do
+        local l = Drawing.new("Line")
+        l.Thickness = 2
+        l.Color = COLOR_GREEN_BRIGHT
+        l.Visible = false
+        corners[i] = l
+    end
+
+    Drawings[plr] = {
+        DisplayName = Drawing.new("Text"),
+        Distance = Drawing.new("Text"),
+        HealthBar = Drawing.new("Line"),
+        HealthText = Drawing.new("Text"),
+        Corners = corners
+    }
+    
+    local d = Drawings[plr]
+    d.DisplayName.Center = true; d.DisplayName.Outline = true; d.DisplayName.Size = 13; d.DisplayName.Font = 2; d.DisplayName.Color = COLOR_GREEN_BRIGHT
+    d.Distance.Center = true; d.Distance.Outline = true; d.Distance.Size = 12; d.Distance.Font = 2; d.Distance.Color = COLOR_GREEN_BRIGHT
+    d.HealthText.Center = true; d.HealthText.Outline = true; d.HealthText.Size = 13; d.HealthText.Font = 2; d.HealthText.Color = COLOR_GREEN_BRIGHT
+    d.HealthBar.Thickness = 3; d.HealthBar.Color = COLOR_PURPLE
+
+    local h = Instance.new("Highlight")
+    h.FillColor = COLOR_PURPLE; h.OutlineColor = COLOR_GREEN_BRIGHT; h.FillTransparency = 0.6; h.OutlineTransparency = 0 
+    h.Parent = game.CoreGui; Highlights[plr] = h
+end
+
+RunService.RenderStepped:Connect(function()
+    if Options.WorldFOV then
+        Camera.FieldOfView = Options.WorldFOV.Value
+    end
+
+    local showCorners = Toggles.ESPCorners and Toggles.ESPCorners.Value
+    local showName = Toggles.ESPName and Toggles.ESPName.Value
+    local showDist = Toggles.ESPDistance and Toggles.ESPDistance.Value
+    local showHealth = Toggles.ESPHealthBar and Toggles.ESPHealthBar.Value
+    local showHighlight = Toggles.ESPEnabled and Toggles.ESPEnabled.Value
+
+    local targetLockActive = TargetEnabled and hasAnySelectedTarget()
+
+    local camCF = Camera.CFrame
+    local camPos = camCF.Position
+    local fovFactor = 1 / ((Camera.FieldOfView / 100) * 2) * 1000
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            if targetLockActive and SelectedTargets[plr.UserId] == nil then
+                hideESP(plr)
+                continue
+            end
+
+            local char = plr.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+            if hrp and hum and hum.Health > 0 then
+                local pos, vis = Camera:WorldToViewportPoint(hrp.Position)
+                if vis then
+                    if not Drawings[plr] then createESP(plr) end
+                    local d = Drawings[plr]
+                    local dist = (camPos - hrp.Position).Magnitude
+                    local scale = fovFactor / math.max(dist, 0.001)
+                    local w, h = 4.5 * scale, 6.5 * scale
+                    local x, y = pos.X, pos.Y
+                    
+                    local halfW, halfH = w * 0.5, h * 0.5
+                    local tl = Vector2.new(x - halfW, y - halfH)
+                    local tr = Vector2.new(x + halfW, y - halfH)
+                    local bl = Vector2.new(x - halfW, y + halfH)
+                    local br = Vector2.new(x + halfW, y + halfH)
+                    local lineLen = w * 0.25
+
+                    local c = d.Corners
+                    for i = 1, 8 do c[i].Visible = showCorners end
+                    if showCorners then
+                        c[1].From = tl; c[1].To = tl + Vector2.new(lineLen, 0)
+                        c[2].From = tl; c[2].To = tl + Vector2.new(0, lineLen)
+                        c[3].From = tr; c[3].To = tr - Vector2.new(lineLen, 0)
+                        c[4].From = tr; c[4].To = tr + Vector2.new(0, lineLen)
+                        c[5].From = bl; c[5].To = bl + Vector2.new(lineLen, 0)
+                        c[6].From = bl; c[6].To = bl - Vector2.new(0, lineLen)
+                        c[7].From = br; c[7].To = br - Vector2.new(lineLen, 0)
+                        c[8].From = br; c[8].To = br - Vector2.new(0, lineLen)
+                    end
+
+                    d.DisplayName.Visible = showName
+                    if showName then
+                        d.DisplayName.Position = Vector2.new(x, tl.Y - 18)
+                        d.DisplayName.Text = plr.DisplayName
+                    end
+
+                    d.Distance.Visible = showDist
+                    if showDist then
+                        d.Distance.Position = Vector2.new(x, br.Y + 5)
+                        d.Distance.Text = math.floor(dist) .. " Studs"
+                    end
+
+                    if showHealth then
+                        local healthP = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+                        local barH = h * healthP
+                        d.HealthBar.Visible = true
+                        d.HealthBar.From = Vector2.new(tl.X - 8, br.Y)
+                        d.HealthBar.To = Vector2.new(tl.X - 8, br.Y - barH)
+                        d.HealthText.Visible = true
+                        d.HealthText.Text = tostring(math.floor(hum.Health))
+                        d.HealthText.Position = Vector2.new(tl.X - 25, br.Y - barH - 7)
+                    else
+                        d.HealthBar.Visible = false
+                        d.HealthText.Visible = false
+                    end
+
+                    if Highlights[plr] then
+                        Highlights[plr].Enabled = showHighlight
+                        Highlights[plr].Adornee = char
+                    end
+                else
+                    hideESP(plr)
+                end
+            else
+                hideESP(plr)
+            end
+        end
+    end
+end)
+
+local MiscGroup = Tabs.Combat:AddRightGroupbox("Miscellaneous", "brush")
+MiscGroup:AddToggle("CrosshairToggle", { Text = "Crosshair", Default = false }):OnChanged(function(Value)
+    if Value then
+        local Center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+        local CrosshairLines, LineCount, Radius, LineLength = {}, 4, 7, 15
+        for i = 1, LineCount do
+            local line = Drawing.new("Line"); line.Color = Color3.fromRGB(160, 32, 240); line.Thickness = 2; line.Visible = true
+            table.insert(CrosshairLines, line)
+        end
+        local Dot = Drawing.new("Circle"); Dot.Radius = 3; Dot.Position = Center; Dot.Color = Col
