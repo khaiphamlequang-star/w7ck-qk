@@ -559,3 +559,319 @@ RunService.RenderStepped:Connect(function()
         end
     end
 end)
+
+-- // RAYFIELD UI \\ --
+local Window = Rayfield:CreateWindow({
+    Name = "W7ck Qk",
+    Icon = 0,
+    LoadingTitle = "W7ck Qk",
+    LoadingSubtitle = "Loading...",
+    Theme = "Default",
+    DisableRayfieldPrompts = true,
+    DisableBuildWarnings = true,
+    ConfigurationSaving = {
+        Enabled = false,
+        FolderName = nil,
+        FileName = "W7ckQkConfig",
+    },
+    KeySystem = false,
+})
+
+local SilentAimTab = Window:CreateTab("Silent Aim", 4483345998)
+local ESPTab = Window:CreateTab("ESP", 4483345998)
+local TargetTab = Window:CreateTab("Target", 4483345998)
+local MiscTab = Window:CreateTab("Misc", 4483345998)
+
+SilentAimTab:CreateSection("Silent Aim")
+
+SilentAimTab:CreateToggle({
+    Name = "Enable Silent Aim",
+    CurrentValue = false,
+    Flag = "SA_Enabled",
+    Callback = function(Value)
+        if Value then startSilentAim() else stopSilentAim() end
+    end,
+})
+
+SilentAimTab:CreateDropdown({
+    Name = "Hit Part",
+    Options = { "Head", "Torso", "HumanoidRootPart" },
+    CurrentOption = { "HumanoidRootPart" },
+    MultipleOptions = false,
+    Flag = "SA_HitPart",
+    Callback = function(Option)
+        local chosen = type(Option) == "table" and Option[1] or Option
+        if type(chosen) == "string" then HitPart = chosen end
+    end,
+})
+
+SilentAimTab:CreateSlider({
+    Name = "FOV Size",
+    Range = { 10, 500 },
+    Increment = 1,
+    Suffix = "",
+    CurrentValue = SAFOV,
+    Flag = "SA_FOV",
+    Callback = function(Value)
+        SAFOV = Value
+    end,
+})
+
+SilentAimTab:CreateSlider({
+    Name = "Hit Chance %",
+    Range = { 1, 100 },
+    Increment = 1,
+    Suffix = "%",
+    CurrentValue = HitChance,
+    Flag = "SA_HitChance",
+    Callback = function(Value)
+        HitChance = Value
+    end,
+})
+
+SilentAimTab:CreateToggle({
+    Name = "Wall Check",
+    CurrentValue = false,
+    Flag = "SA_WallCheck",
+    Callback = function(Value)
+        WallCheckEnabled = not not Value
+    end,
+})
+
+SilentAimTab:CreateDropdown({
+    Name = "FOV Circle Mode",
+    Options = { "Center", "Follow Crosshair" },
+    CurrentOption = { "Center" },
+    MultipleOptions = false,
+    Flag = "SA_CircleMode",
+    Callback = function(Option)
+        local chosen = type(Option) == "table" and Option[1] or Option
+        if chosen == "Center" or chosen == "Follow Crosshair" then
+            CircleMode = chosen
+        end
+    end,
+})
+
+SilentAimTab:CreateSection("Aimbot")
+
+SilentAimTab:CreateToggle({
+    Name = "Enable Aimbot",
+    CurrentValue = false,
+    Flag = "AB_Enabled",
+    Callback = function(Value)
+        AimbotEnabled = not not Value
+        updateCombatLoop()
+    end,
+})
+
+SilentAimTab:CreateDropdown({
+    Name = "Aimbot Hit Part",
+    Options = { "Head", "Torso", "HumanoidRootPart" },
+    CurrentOption = { "Head" },
+    MultipleOptions = false,
+    Flag = "AB_HitPart",
+    Callback = function(Option)
+        local chosen = type(Option) == "table" and Option[1] or Option
+        if type(chosen) == "string" then AimbotHitPart = chosen end
+    end,
+})
+
+SilentAimTab:CreateSlider({
+    Name = "Aimbot Smooth",
+    Range = { 1, 30 },
+    Increment = 1,
+    Suffix = "",
+    CurrentValue = AimbotSmooth,
+    Flag = "AB_Smooth",
+    Callback = function(Value)
+        AimbotSmooth = Value
+    end,
+})
+
+ESPTab:CreateSection("Player Visuals")
+
+ESPTab:CreateToggle({
+    Name = "Enable Highlight",
+    CurrentValue = false,
+    Flag = "ESP_Highlight",
+    Callback = function(Value)
+        ESPState.Highlight = not not Value
+    end,
+})
+
+ESPTab:CreateToggle({
+    Name = "Show Names",
+    CurrentValue = false,
+    Flag = "ESP_Name",
+    Callback = function(Value)
+        ESPState.Name = not not Value
+    end,
+})
+
+ESPTab:CreateToggle({
+    Name = "Show Health Bars",
+    CurrentValue = false,
+    Flag = "ESP_HealthBar",
+    Callback = function(Value)
+        ESPState.HealthBar = not not Value
+    end,
+})
+
+ESPTab:CreateToggle({
+    Name = "Show Corners (Box)",
+    CurrentValue = false,
+    Flag = "ESP_Corners",
+    Callback = function(Value)
+        ESPState.Corners = not not Value
+    end,
+})
+
+ESPTab:CreateSection("World")
+
+local initFov = Camera and Camera.FieldOfView or 70
+ESPTab:CreateSlider({
+    Name = "Field of View",
+    Range = { 30, 150 },
+    Increment = 1,
+    Suffix = "",
+    CurrentValue = initFov,
+    Flag = "World_FOV",
+    Callback = function(Value)
+        ESPState.CustomFOV = Value
+        if Workspace.CurrentCamera then
+            Workspace.CurrentCamera.FieldOfView = Value
+        end
+    end,
+})
+
+ESPTab:CreateSlider({
+    Name = "Saturation",
+    Range = { 0, 5 },
+    Increment = 0.1,
+    Suffix = "",
+    CurrentValue = 0,
+    Flag = "World_Saturation",
+    Callback = function(Value)
+        ColorCorrection.Saturation = Value
+    end,
+})
+
+ESPTab:CreateSlider({
+    Name = "Brightness",
+    Range = { 0, 5 },
+    Increment = 0.1,
+    Suffix = "",
+    CurrentValue = 0,
+    Flag = "World_Brightness",
+    Callback = function(Value)
+        ColorCorrection.Brightness = Value
+    end,
+})
+
+TargetTab:CreateSection("Target")
+
+local playerToggleElements = {}
+local rebuildGeneration = 0
+
+local function destroyOldTargetElements()
+    for _, item in ipairs(playerToggleElements) do
+        pcall(function()
+            if item and typeof(item.Destroy) == "function" then
+                item:Destroy()
+            end
+            if item and item.Instance and item.Instance.Parent then
+                item.Instance:Destroy()
+            end
+        end)
+    end
+    table.clear(playerToggleElements)
+end
+
+local function rebuildPlayerToggles()
+    rebuildGeneration = rebuildGeneration + 1
+    local myGen = rebuildGeneration
+    isRebuildingTargets = true
+
+    pruneInvalidTargets()
+    destroyOldTargetElements()
+
+    local seenUserIds = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and plr.Parent == Players and not seenUserIds[plr.UserId] then
+            seenUserIds[plr.UserId] = true
+            local currentState = SelectedTargets[plr.UserId] ~= nil
+            local toggle = TargetTab:CreateToggle({
+                Name = plr.DisplayName,
+                CurrentValue = currentState,
+                Callback = function(Value)
+                    if isRebuildingTargets or myGen ~= rebuildGeneration then return end
+                    if plr.Parent ~= Players then
+                        SelectedTargets[plr.UserId] = nil
+                        return
+                    end
+                    if Value then
+                        SelectedTargets[plr.UserId] = plr
+                    else
+                        SelectedTargets[plr.UserId] = nil
+                    end
+                end,
+            })
+            table.insert(playerToggleElements, toggle)
+        end
+    end
+
+    isRebuildingTargets = false
+    if pendingTargetRebuild and myGen == rebuildGeneration then
+        pendingTargetRebuild = false
+        task.defer(rebuildPlayerToggles)
+    end
+end
+
+TargetTab:CreateButton({
+    Name = "Clear All Targets",
+    Callback = function()
+        table.clear(SelectedTargets)
+        rebuildPlayerToggles()
+    end,
+})
+
+table.insert(TargetListCallbacks, rebuildPlayerToggles)
+rebuildPlayerToggles()
+
+MiscTab:CreateSection("Misc")
+
+MiscTab:CreateToggle({
+    Name = "Enable Snaplines",
+    CurrentValue = false,
+    Flag = "Misc_Snaplines",
+    Callback = function(Value)
+        SnaplinesEnabled = not not Value
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Hide Outline FOV",
+    CurrentValue = false,
+    Flag = "Misc_HideOutline",
+    Callback = function(Value)
+        FOVOutlineHidden = not not Value
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Hide Filled FOV",
+    CurrentValue = false,
+    Flag = "Misc_HideFilled",
+    Callback = function(Value)
+        FOVFilledHidden = not not Value
+    end,
+})
+
+MiscTab:CreateToggle({
+    Name = "Crosshair",
+    CurrentValue = false,
+    Flag = "Misc_Crosshair",
+    Callback = function(Value)
+        setCrosshair(not not Value)
+    end,
+})
