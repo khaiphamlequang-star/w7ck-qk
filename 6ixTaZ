@@ -1,5 +1,6 @@
 local COLOR_PURPLE = Color3.fromRGB(130, 0, 255)
 local COLOR_GREEN_BRIGHT = Color3.fromRGB(0, 255, 0)
+local COLOR_BLACK = Color3.fromRGB(0, 0, 0)
 
 local function safeLoad(url)
     local ok, source = pcall(function()
@@ -70,7 +71,16 @@ local function notifyTargetListChanged()
     end
 end
 
--- // SILENT AIM STATE \\ --
+-- // PART HELPER \\ --
+local function getTargetPart(char, partName)
+    if not char then return nil end
+    if partName == "Torso" then
+        return char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso") or char:FindFirstChild("HumanoidRootPart")
+    end
+    return char:FindFirstChild(partName) or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
+end
+
+-- // SILENT AIM & AIMBOT STATE \\ --
 local SAFOV = 100
 local C1, C2 = nil, nil
 local SAConnections = {}
@@ -83,53 +93,92 @@ local SnaplinesEnabled = false
 local WallCheckEnabled = false
 local FOVOutlineHidden = false
 local FOVFilledHidden = false
+local HookInstalled = false
+
+local AimbotEnabled = false
+local AimbotHitPart = "Head"
+local AimbotSmooth = 5
 
 local saRayParams = RaycastParams.new()
 saRayParams.FilterType = Enum.RaycastFilterType.Blacklist
+saRayParams.IgnoreWater = true
 
-local function startSilentAim()
-    if SAConnections.RenderStepped then return end
-    local CC = Workspace.CurrentCamera
-    C1 = Drawing.new("Circle")
-    C2 = Drawing.new("Circle")
+local function ensureDrawings()
+    if not C1 then
+        C1 = Drawing.new("Circle")
+    end
+    if not C2 then
+        C2 = Drawing.new("Circle")
+    end
+    if not SnaplineDrawing then
+        SnaplineDrawing = Drawing.new("Line")
+        SnaplineDrawing.Color = Color3.fromRGB(160, 32, 240)
+        SnaplineDrawing.Thickness = 1.5
+        SnaplineDrawing.Visible = false
+    end
+end
 
-    SnaplineDrawing = Drawing.new("Line")
-    SnaplineDrawing.Color = Color3.fromRGB(160, 32, 240)
-    SnaplineDrawing.Thickness = 1.5
-    SnaplineDrawing.Visible = false
+local function hideFOVDrawings()
+    if C1 then pcall(function() C1.Visible = false end) end
+    if C2 then pcall(function() C2.Visible = false end) end
+    if SnaplineDrawing then pcall(function() SnaplineDrawing.Visible = false end) end
+end
 
-    SAConnections.RenderStepped = RunService.RenderStepped:Connect(function()
-        CC = Workspace.CurrentCamera
-        if not CC or not Mouse then return end
+local function installMouseHook()
+    if HookInstalled then return end
+    local ok = pcall(function()
+        local mt = getrawmetatable(game)
+        if not mt or type(mt.__index) ~= "function" then return end
+        local oldIndex = _G.OldMTIndex or mt.__index
+        _G.OldMTIndex = oldIndex
+        setreadonly(mt, false)
+        mt.__index = newcclosure(function(self, idx)
+            if self == Mouse and (idx == "Hit" or idx == "Target") and Tgt and Tgt.Character then
+                if not hasAnySelectedTarget() or SelectedTargets[Tgt.UserId] ~= nil then
+                    local part = getTargetPart(Tgt.Character, HitPart)
+                    if part then
+                        if idx == "Hit" then
+                            return part.CFrame
+                        else
+                            return part
+                        end
+                    end
+                end
+            end
+            return oldIndex(self, idx)
+        end)
+        setreadonly(mt, true)
+        HookInstalled = true
+    end)
+    return ok
+end
 
-        local viewX, viewY = CC.ViewportSize.X * 0.5, CC.ViewportSize.Y * 0.5
-        local screenCenter = Vector2.new(viewX, viewY)
-        local sc = CircleMode == "Center" and screenCenter or Vector2.new(Mouse.X, Mouse.Y)
-
-        C1.Position = sc; C1.Radius = SAFOV; C1.Color = Color3.fromRGB(0, 255, 0); C1.Filled = true; C1.Transparency = 0.2
-        C1.Visible = not FOVFilledHidden
-        C2.Position = sc; C2.Radius = SAFOV; C2.Color = Color3.fromRGB(130, 0, 255); C2.Thickness = 3; C2.Filled = false
-        C2.Visible = not FOVOutlineHidden
-
-        local closest, dist = nil, SAFOV
-        local camPos = CC.CFrame.Position
-        if WallCheckEnabled then
-            saRayParams.FilterDescendantsInstances = { LP.Character, CC }
+local function findBestTargetInFOV(CC, sc, partName)
+    local closest, dist = nil, SAFOV
+    local camPos = CC.CFrame.Position
+    if WallCheckEnabled then
+        local filterList = { CC }
+        if LP and LP.Character then
+            table.insert(filterList, LP.Character)
         end
+        saRayParams.FilterDescendantsInstances = filterList
+    end
 
-        local targetLockActive = hasAnySelectedTarget()
+    local targetLockActive = hasAnySelectedTarget()
 
-        for _, v in ipairs(Players:GetPlayers()) do
+    for _, v in ipairs(Players:GetPlayers()) do
+        if v ~= LP and v.Character then
             local allowedByTarget = (not targetLockActive) or (SelectedTargets[v.UserId] ~= nil)
-            local h = allowedByTarget and v.Character and v.Character:FindFirstChild(HitPart)
-            if v ~= LP and h then
-                local hum = v.Character:FindFirstChildOfClass("Humanoid")
+            local h = allowedByTarget and getTargetPart(v.Character, partName)
+            local hum = h and v.Character:FindFirstChildOfClass("Humanoid")
+            if h and hum and hum.Health > 0 then
                 local pos, on = CC:WorldToViewportPoint(h.Position)
-                if on and hum and hum.Health > 0 then
+                if on and pos.Z > 0 then
                     local canTarget = true
                     if WallCheckEnabled then
-                        local result = Workspace:Raycast(camPos, (h.Position - camPos).Unit * 1000, saRayParams)
-                        canTarget = not result or result.Instance:IsDescendantOf(v.Character)
+                        local dir = h.Position - camPos
+                        local result = Workspace:Raycast(camPos, dir, saRayParams)
+                        canTarget = (not result) or result.Instance:IsDescendantOf(v.Character)
                     end
                     if canTarget then
                         local dx, dy = pos.X - sc.X, pos.Y - sc.Y
@@ -141,70 +190,110 @@ local function startSilentAim()
                 end
             end
         end
+    end
 
-        if closest and math.random(1, 100) <= HitChance then
-            Tgt = closest
-        else
-            Tgt = nil
+    return closest
+end
+
+local SilentAimActive = false
+
+local function updateCombatLoop()
+    local needLoop = SilentAimActive or AimbotEnabled
+    if not needLoop then
+        if SAConnections.RenderStepped then
+            pcall(function() SAConnections.RenderStepped:Disconnect() end)
+            SAConnections.RenderStepped = nil
         end
+        Tgt = nil
+        hideFOVDrawings()
+        return
+    end
 
-        local canDrawSnap = false
-        if SnaplinesEnabled and Tgt and Tgt.Character then
-            local part = Tgt.Character:FindFirstChild(HitPart)
-            local hum = Tgt.Character:FindFirstChildOfClass("Humanoid")
-            local allowed = (not targetLockActive) or (SelectedTargets[Tgt.UserId] ~= nil)
-            if part and hum and hum.Health > 0 and allowed then
-                local tgtPos, onScreen = CC:WorldToViewportPoint(part.Position)
-                if onScreen then
-                    local screenDist = (Vector2.new(tgtPos.X, tgtPos.Y) - sc).Magnitude
-                    if screenDist <= SAFOV then
-                        SnaplineDrawing.From = screenCenter
-                        SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
-                        SnaplineDrawing.Visible = true
-                        canDrawSnap = true
+    if SilentAimActive then
+        ensureDrawings()
+        installMouseHook()
+    else
+        Tgt = nil
+        hideFOVDrawings()
+    end
+
+    if SAConnections.RenderStepped then return end
+
+    SAConnections.RenderStepped = RunService.RenderStepped:Connect(function()
+        local CC = Workspace.CurrentCamera
+        if not CC or not Mouse then return end
+
+        local viewX, viewY = CC.ViewportSize.X * 0.5, CC.ViewportSize.Y * 0.5
+        local screenCenter = Vector2.new(viewX, viewY)
+        local sc = CircleMode == "Center" and screenCenter or Vector2.new(Mouse.X, Mouse.Y)
+        local targetLockActive = hasAnySelectedTarget()
+
+        if SilentAimActive then
+            ensureDrawings()
+            C1.Position = sc; C1.Radius = SAFOV; C1.Color = Color3.fromRGB(0, 255, 0); C1.Filled = true; C1.Transparency = 0.2
+            C1.Visible = not FOVFilledHidden
+            C2.Position = sc; C2.Radius = SAFOV; C2.Color = Color3.fromRGB(130, 0, 255); C2.Thickness = 3; C2.Filled = false
+            C2.Visible = not FOVOutlineHidden
+
+            local closest = findBestTargetInFOV(CC, sc, HitPart)
+            if closest and math.random(1, 100) <= HitChance then
+                Tgt = closest
+            else
+                Tgt = nil
+            end
+
+            local canDrawSnap = false
+            if SnaplinesEnabled and Tgt and Tgt.Character then
+                local part = getTargetPart(Tgt.Character, HitPart)
+                local hum = Tgt.Character:FindFirstChildOfClass("Humanoid")
+                local allowed = (not targetLockActive) or (SelectedTargets[Tgt.UserId] ~= nil)
+                if part and hum and hum.Health > 0 and allowed then
+                    local tgtPos, onScreen = CC:WorldToViewportPoint(part.Position)
+                    if onScreen and tgtPos.Z > 0 then
+                        local screenDist = (Vector2.new(tgtPos.X, tgtPos.Y) - sc).Magnitude
+                        if screenDist <= SAFOV then
+                            SnaplineDrawing.From = screenCenter
+                            SnaplineDrawing.To = Vector2.new(tgtPos.X, tgtPos.Y)
+                            SnaplineDrawing.Visible = true
+                            canDrawSnap = true
+                        end
                     end
                 end
             end
+
+            if not canDrawSnap and SnaplineDrawing then
+                SnaplineDrawing.Visible = false
+            end
+        else
+            Tgt = nil
+            hideFOVDrawings()
         end
 
-        if not canDrawSnap and SnaplineDrawing then
-            SnaplineDrawing.Visible = false
-        end
-    end)
-
-    pcall(function()
-        local mt = getrawmetatable(game)
-        local oldIndex = mt.__index
-        setreadonly(mt, false)
-        mt.__index = newcclosure(function(self, idx)
-            if self == Mouse and (idx == "Hit" or idx == "Target") and Tgt and Tgt.Character then
-                if not hasAnySelectedTarget() or SelectedTargets[Tgt.UserId] ~= nil then
-                    local part = Tgt.Character:FindFirstChild(HitPart)
-                    if part then return (idx == "Hit" and part.CFrame or part) end
+        if AimbotEnabled then
+            local aimTarget = findBestTargetInFOV(CC, sc, AimbotHitPart)
+            if aimTarget and aimTarget.Character then
+                local part = getTargetPart(aimTarget.Character, AimbotHitPart)
+                if part then
+                    local currentCF = CC.CFrame
+                    local goalCF = CFrame.lookAt(currentCF.Position, part.Position)
+                    local smoothVal = math.max(tonumber(AimbotSmooth) or 1, 1)
+                    local alpha = math.clamp(1 / smoothVal, 0.02, 1)
+                    CC.CFrame = currentCF:Lerp(goalCF, alpha)
                 end
             end
-            return oldIndex(self, idx)
-        end)
-        setreadonly(mt, true)
-        _G.OldMTIndex = oldIndex
+        end
     end)
 end
 
+local function startSilentAim()
+    SilentAimActive = true
+    updateCombatLoop()
+end
+
 local function stopSilentAim()
-    for _, conn in pairs(SAConnections) do
-        pcall(function() conn:Disconnect() end)
-    end
-    SAConnections = {}
-    if C1 then pcall(function() C1:Remove() end); C1 = nil end
-    if C2 then pcall(function() C2:Remove() end); C2 = nil end
-    if SnaplineDrawing then pcall(function() SnaplineDrawing:Remove() end); SnaplineDrawing = nil end
+    SilentAimActive = false
     Tgt = nil
-    pcall(function()
-        local mt = getrawmetatable(game)
-        setreadonly(mt, false)
-        mt.__index = _G.OldMTIndex or mt.__index
-        setreadonly(mt, true)
-    end)
+    updateCombatLoop()
 end
 
 -- // CROSSHAIR STATE \\ --
@@ -262,7 +351,6 @@ local ESPState = {
     Highlight = false,
     Name = false,
     HealthBar = false,
-    Distance = false,
     Corners = false,
     CustomFOV = nil,
 }
@@ -325,22 +413,45 @@ local function createESP(plr)
         corners[#corners + 1] = l
     end
 
+    local healthBarBg = Drawing.new("Line")
+    healthBarBg.Thickness = 5
+    healthBarBg.Color = COLOR_BLACK
+    healthBarBg.Visible = false
+
+    local healthBar = Drawing.new("Line")
+    healthBar.Thickness = 3
+    healthBar.Color = COLOR_PURPLE
+    healthBar.Visible = false
+
+    local displayName = Drawing.new("Text")
+    displayName.Center = true
+    displayName.Outline = true
+    displayName.Color = COLOR_GREEN_BRIGHT
+    displayName.Size = 13
+    displayName.Font = 2
+    displayName.Visible = false
+
+    local healthText = Drawing.new("Text")
+    healthText.Center = true
+    healthText.Outline = true
+    healthText.Color = COLOR_GREEN_BRIGHT
+    healthText.Size = 13
+    healthText.Font = 2
+    healthText.Visible = false
+
     Drawings[plr] = {
-        DisplayName = Drawing.new("Text"),
-        Distance = Drawing.new("Text"),
-        HealthBar = Drawing.new("Line"),
-        HealthText = Drawing.new("Text"),
+        DisplayName = displayName,
+        HealthBarBg = healthBarBg,
+        HealthBar = healthBar,
+        HealthText = healthText,
         Corners = corners,
     }
 
-    local d = Drawings[plr]
-    d.DisplayName.Center = true; d.DisplayName.Outline = true; d.DisplayName.Size = 13; d.DisplayName.Font = 2; d.DisplayName.Color = COLOR_GREEN_BRIGHT
-    d.Distance.Center = true; d.Distance.Outline = true; d.Distance.Size = 12; d.Distance.Font = 2; d.Distance.Color = COLOR_GREEN_BRIGHT
-    d.HealthText.Center = true; d.HealthText.Outline = true; d.HealthText.Size = 13; d.HealthText.Font = 2; d.HealthText.Color = COLOR_GREEN_BRIGHT
-    d.HealthBar.Thickness = 3; d.HealthBar.Color = COLOR_PURPLE
-
     local h = Instance.new("Highlight")
-    h.FillColor = COLOR_PURPLE; h.OutlineColor = COLOR_GREEN_BRIGHT; h.FillTransparency = 0.6; h.OutlineTransparency = 0
+    h.FillColor = COLOR_PURPLE
+    h.OutlineColor = COLOR_GREEN_BRIGHT
+    h.FillTransparency = 0.6
+    h.OutlineTransparency = 0
     h.Parent = CoreGui
     Highlights[plr] = h
 end
@@ -355,7 +466,6 @@ RunService.RenderStepped:Connect(function()
 
     local showCorners = ESPState.Corners
     local showName = ESPState.Name
-    local showDist = ESPState.Distance
     local showHealth = ESPState.HealthBar
     local showHighlight = ESPState.Highlight
 
@@ -375,11 +485,11 @@ RunService.RenderStepped:Connect(function()
 
                 if hrp and hum and hum.Health > 0 then
                     local pos, vis = Camera:WorldToViewportPoint(hrp.Position)
-                    if vis then
+                    if vis and pos.Z > 0 then
                         if not Drawings[plr] then createESP(plr) end
                         local d = Drawings[plr]
-                        local dist = (camPos - hrp.Position).Magnitude
-                        local scale = fovFactor / math.max(dist, 0.001)
+                        local dist = math.max((camPos - hrp.Position).Magnitude, 0.001)
+                        local scale = fovFactor / dist
                         local w, h = 4.5 * scale, 6.5 * scale
                         local x, y = pos.X, pos.Y
 
@@ -402,29 +512,35 @@ RunService.RenderStepped:Connect(function()
                             c[7].From = br; c[7].To = br - Vector2.new(lineLen, 0)
                             c[8].From = br; c[8].To = br - Vector2.new(0, lineLen)
                         end
-                        
+
                         d.DisplayName.Visible = showName
                         if showName then
+                            d.DisplayName.Outline = true
+                            d.DisplayName.Color = COLOR_GREEN_BRIGHT
                             d.DisplayName.Position = Vector2.new(x, tl.Y - 18)
                             d.DisplayName.Text = plr.DisplayName
                         end
 
-                        d.Distance.Visible = showDist
-                        if showDist then
-                            d.Distance.Position = Vector2.new(x, br.Y + 5)
-                            d.Distance.Text = math.floor(dist) .. " Studs"
-                        end
-
                         if showHealth then
                             local healthP = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                            local barX = tl.X - 8
                             local barH = h * healthP
+
+                            d.HealthBarBg.Visible = true
+                            d.HealthBarBg.From = Vector2.new(barX, br.Y + 1)
+                            d.HealthBarBg.To = Vector2.new(barX, tl.Y - 1)
+
                             d.HealthBar.Visible = true
-                            d.HealthBar.From = Vector2.new(tl.X - 8, br.Y)
-                            d.HealthBar.To = Vector2.new(tl.X - 8, br.Y - barH)
+                            d.HealthBar.From = Vector2.new(barX, br.Y)
+                            d.HealthBar.To = Vector2.new(barX, br.Y - barH)
+
                             d.HealthText.Visible = true
+                            d.HealthText.Outline = true
+                            d.HealthText.Color = COLOR_GREEN_BRIGHT
                             d.HealthText.Text = tostring(math.floor(hum.Health))
-                            d.HealthText.Position = Vector2.new(tl.X - 25, br.Y - barH - 7)
+                            d.HealthText.Position = Vector2.new(barX - 18, br.Y - barH - 7)
                         else
+                            d.HealthBarBg.Visible = false
                             d.HealthBar.Visible = false
                             d.HealthText.Visible = false
                         end
@@ -443,292 +559,3 @@ RunService.RenderStepped:Connect(function()
         end
     end
 end)
-
--- // RAYFIELD UI \\ --
-local Window = Rayfield:CreateWindow({
-    Name = "W7ck Qk",
-    Icon = 0,
-    LoadingTitle = "W7ck Qk",
-    LoadingSubtitle = "Loading...",
-    Theme = "Default",
-    DisableRayfieldPrompts = true,
-    DisableBuildWarnings = true,
-    ConfigurationSaving = {
-        Enabled = false,
-        FolderName = nil,
-        FileName = "W7ckQkConfig",
-    },
-    KeySystem = false,
-})
-
-local SilentAimTab = Window:CreateTab("Silent Aim", 4483345998)
-local ESPTab = Window:CreateTab("ESP", 4483345998)
-local TargetTab = Window:CreateTab("Target", 4483345998)
-local MiscTab = Window:CreateTab("Misc", 4483345998)
-
-SilentAimTab:CreateSection("Silent Aim")
-
-SilentAimTab:CreateToggle({
-    Name = "Enable Silent Aim",
-    CurrentValue = false,
-    Flag = "SA_Enabled",
-    Callback = function(Value)
-        if Value then startSilentAim() else stopSilentAim() end
-    end,
-})
-
-SilentAimTab:CreateDropdown({
-    Name = "Hit Part",
-    Options = { "Head", "Torso", "HumanoidRootPart" },
-    CurrentOption = { "HumanoidRootPart" },
-    MultipleOptions = false,
-    Flag = "SA_HitPart",
-    Callback = function(Option)
-        local chosen = type(Option) == "table" and Option[1] or Option
-        if type(chosen) == "string" then HitPart = chosen end
-    end,
-})
-
-SilentAimTab:CreateSlider({
-    Name = "FOV Size",
-    Range = { 10, 500 },
-    Increment = 1,
-    Suffix = "",
-    CurrentValue = SAFOV,
-    Flag = "SA_FOV",
-    Callback = function(Value)
-        SAFOV = Value
-    end,
-})
-
-SilentAimTab:CreateSlider({
-    Name = "Hit Chance %",
-    Range = { 1, 100 },
-    Increment = 1,
-    Suffix = "%",
-    CurrentValue = HitChance,
-    Flag = "SA_HitChance",
-    Callback = function(Value)
-        HitChance = Value
-    end,
-})
-
-SilentAimTab:CreateToggle({
-    Name = "Wall Check",
-    CurrentValue = false,
-    Flag = "SA_WallCheck",
-    Callback = function(Value)
-        WallCheckEnabled = not not Value
-    end,
-})
-
-SilentAimTab:CreateDropdown({
-    Name = "FOV Circle Mode",
-    Options = { "Center", "Follow Crosshair" },
-    CurrentOption = { "Center" },
-    MultipleOptions = false,
-    Flag = "SA_CircleMode",
-    Callback = function(Option)
-        local chosen = type(Option) == "table" and Option[1] or Option
-        if chosen == "Center" or chosen == "Follow Crosshair" then
-            CircleMode = chosen
-        end
-    end,
-})
-
-ESPTab:CreateSection("Player Visuals")
-
-ESPTab:CreateToggle({
-    Name = "Enable Highlight",
-    CurrentValue = false,
-    Flag = "ESP_Highlight",
-    Callback = function(Value)
-        ESPState.Highlight = not not Value
-    end,
-})
-
-ESPTab:CreateToggle({
-    Name = "Show Names",
-    CurrentValue = false,
-    Flag = "ESP_Name",
-    Callback = function(Value)
-        ESPState.Name = not not Value
-    end,
-})
-
-ESPTab:CreateToggle({
-    Name = "Show Health Bars",
-    CurrentValue = false,
-    Flag = "ESP_HealthBar",
-    Callback = function(Value)
-        ESPState.HealthBar = not not Value
-    end,
-})
-
-ESPTab:CreateToggle({
-    Name = "Show Distance",
-    CurrentValue = false,
-    Flag = "ESP_Distance",
-    Callback = function(Value)
-        ESPState.Distance = not not Value
-    end,
-})
-
-ESPTab:CreateToggle({
-    Name = "Show Corners (Box)",
-    CurrentValue = false,
-    Flag = "ESP_Corners",
-    Callback = function(Value)
-        ESPState.Corners = not not Value
-    end,
-})
-
-ESPTab:CreateSection("World")
-
-local initFov = Camera and Camera.FieldOfView or 70
-ESPTab:CreateSlider({
-    Name = "Field of View",
-    Range = { 30, 150 },
-    Increment = 1,
-    Suffix = "",
-    CurrentValue = initFov,
-    Flag = "World_FOV",
-    Callback = function(Value)
-        ESPState.CustomFOV = Value
-        if Workspace.CurrentCamera then
-            Workspace.CurrentCamera.FieldOfView = Value
-        end
-    end,
-})
-
-ESPTab:CreateSlider({
-    Name = "Saturation",
-    Range = { 0, 5 },
-    Increment = 0.1,
-    Suffix = "",
-    CurrentValue = 0,
-    Flag = "World_Saturation",
-    Callback = function(Value)
-        ColorCorrection.Saturation = Value
-    end,
-})
-
-ESPTab:CreateSlider({
-    Name = "Brightness",
-    Range = { 0, 5 },
-    Increment = 0.1,
-    Suffix = "",
-    CurrentValue = 0,
-    Flag = "World_Brightness",
-    Callback = function(Value)
-        ColorCorrection.Brightness = Value
-    end,
-})
-
-TargetTab:CreateSection("Target")
-
-local playerToggleElements = {}
-local rebuildGeneration = 0
-
-local function destroyOldTargetElements()
-    for _, item in ipairs(playerToggleElements) do
-        pcall(function()
-            if item and typeof(item.Destroy) == "function" then
-                item:Destroy()
-            end
-            if item and item.Instance and item.Instance.Parent then
-                item.Instance:Destroy()
-            end
-        end)
-    end
-    table.clear(playerToggleElements)
-end
-
-local function rebuildPlayerToggles()
-    rebuildGeneration = rebuildGeneration + 1
-    local myGen = rebuildGeneration
-    isRebuildingTargets = true
-
-    pruneInvalidTargets()
-    destroyOldTargetElements()
-
-    local seenUserIds = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP and plr.Parent == Players and not seenUserIds[plr.UserId] then
-            seenUserIds[plr.UserId] = true
-            local currentState = SelectedTargets[plr.UserId] ~= nil
-            local toggle = TargetTab:CreateToggle({
-                Name = plr.DisplayName,
-                CurrentValue = currentState,
-                Callback = function(Value)
-                    if isRebuildingTargets or myGen ~= rebuildGeneration then return end
-                    if plr.Parent ~= Players then
-                        SelectedTargets[plr.UserId] = nil
-                        return
-                    end
-                    if Value then
-                        SelectedTargets[plr.UserId] = plr
-                    else
-                        SelectedTargets[plr.UserId] = nil
-                    end
-                end,
-            })
-            table.insert(playerToggleElements, toggle)
-        end
-    end
-
-    isRebuildingTargets = false
-    if pendingTargetRebuild and myGen == rebuildGeneration then
-        pendingTargetRebuild = false
-        task.defer(rebuildPlayerToggles)
-    end
-end
-
-TargetTab:CreateButton({
-    Name = "Clear All Targets",
-    Callback = function()
-        table.clear(SelectedTargets)
-        rebuildPlayerToggles()
-    end,
-})
-
-table.insert(TargetListCallbacks, rebuildPlayerToggles)
-rebuildPlayerToggles()
-
-MiscTab:CreateSection("Misc")
-
-MiscTab:CreateToggle({
-    Name = "Enable Snaplines",
-    CurrentValue = false,
-    Flag = "Misc_Snaplines",
-    Callback = function(Value)
-        SnaplinesEnabled = not not Value
-    end,
-})
-
-MiscTab:CreateToggle({
-    Name = "Hide Outline FOV",
-    CurrentValue = false,
-    Flag = "Misc_HideOutline",
-    Callback = function(Value)
-        FOVOutlineHidden = not not Value
-    end,
-})
-
-MiscTab:CreateToggle({
-    Name = "Hide Filled FOV",
-    CurrentValue = false,
-    Flag = "Misc_HideFilled",
-    Callback = function(Value)
-        FOVFilledHidden = not not Value
-    end,
-})
-
-MiscTab:CreateToggle({
-    Name = "Crosshair",
-    CurrentValue = false,
-    Flag = "Misc_Crosshair",
-    Callback = function(Value)
-        setCrosshair(not not Value)
-    end,
-})
