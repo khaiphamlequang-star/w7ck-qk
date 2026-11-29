@@ -20,12 +20,12 @@ end
 
 local Library = safeLoad(repo .. "Library.lua")
 if not Library then
-    warn("W7ck QK: Khong tai duoc Obsidian Library.lua")
+    warn("W7ck Qk: Khong tai duoc Obsidian Library.lua")
     return
 end
 
 pcall(function()
-    if Library.SetDPIScale then Library:SetDPIScale(90) end
+    if Library.SetDPIScale then Library:SetDPIScale(85) end
     if Library.SetWatermarkVisibility then Library:SetWatermarkVisibility(false) end
 end)
 
@@ -45,7 +45,7 @@ ColorCorrection.Parent = Lighting
 
 pcall(function()
     if Library.Notify then
-        Library:Notify({ Title = "W7ck QK", Description = "Script Loaded", Time = 5 })
+        Library:Notify({ Title = "W7ck Qk", Description = "Script Loaded", Time = 5 })
     end
 end)
 
@@ -53,7 +53,7 @@ local ThemeManager = safeLoad(repo .. "addons/ThemeManager.lua")
 local SaveManager = safeLoad(repo .. "addons/SaveManager.lua")
 
 local Window = Library:CreateWindow({
-    Title = "W7ck QK",
+    Title = "W7ck Qk",
     Footer = "Purple & Green Theme",
     Icon = nil,
     NotifySide = "Right",
@@ -72,11 +72,8 @@ task.spawn(function()
                 if (obj:IsA("Frame") or obj:IsA("CanvasGroup")) and obj.AbsoluteSize.X > 350 and obj.AbsoluteSize.Y > 200 then
                     local cam = Workspace.CurrentCamera
                     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-                    local targetW = math.clamp(math.floor(vp.X * 0.56), 380, 580)
-                    local targetH = math.clamp(math.floor(vp.Y * 0.58), 220, 360)
-                    local posX = math.clamp(math.floor(vp.X * 0.16), 80, math.max(80, vp.X - targetW - 20))
-                    local posY = math.clamp(math.floor(vp.Y * 0.22), 70, math.max(70, vp.Y - targetH - 20))
-                    obj.Size = UDim2.fromOffset(targetW, targetH)
+                    local posX = math.clamp(math.floor(vp.X * 0.14), 60, math.max(60, vp.X - obj.AbsoluteSize.X - 24))
+                    local posY = math.clamp(math.floor(vp.Y * 0.22), 70, math.max(70, vp.Y - obj.AbsoluteSize.Y - 24))
                     obj.Position = UDim2.fromOffset(posX, posY)
                     break
                 end
